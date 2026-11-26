@@ -2,7 +2,8 @@
 # DCS-ATC Warbirds Mod (1944 USAAF Edition)
 
 <p align="center">
-  <img src="manual-art/manual_cover_pilot.jpg" alt="1944 USAAF Pilot pressing SCR-522 radio buttons" width="460">
+  <img width="460" height="600" alt="manual_cover_pilot" src="https://github.com/user-attachments/assets/8ff71b5c-d869-4a2e-aea7-f39597f5a3a1" />
+
 </p>
 
 An authentic **1944 WWII USAAF conversion addon** for [**DCS-ATC**](https://github.com/Iceman1991/DCS-ATC-Release) covering **Normandy 2.0**, **The Channel**, and **Marianas WWII** — bringing 4-button SCR-522 Crystal-Sync, a zero-flash **1944 Compass-Rose Radial Wheel**, authentic USAAF phraseology, 2-step/1-step Inbound & Landing with live local pattern traffic, ground-radar Fighter Control (GCI), runway caravan Very pistol flares (including automatic short-final confirming flares), menu-free Crew Chief & Wingman orders, vacuum-tube radio audio, and vintage illustrated cockpit kneeboards.
@@ -17,7 +18,8 @@ An authentic **1944 WWII USAAF conversion addon** for [**DCS-ATC**](https://gith
 
 | Section 1 — SCR-522 & Wheel | Section 2 — Sequence of Flight | Section 3 — Voice & GCI Brevity |
 | :---: | :---: | :---: |
-| <img src="warbirds-kneeboard/ATC-1-Radio.png" width="240"> | <img src="warbirds-kneeboard/ATC-2-Flight.png" width="240"> | <img src="warbirds-kneeboard/ATC-3-Voice.png" width="240"> |
+| <img width="480" height="640" alt="ATC-1-Radio" src="https://github.com/user-attachments/assets/d15339e2-9a56-4ef3-9f7a-3f27aa52d978" />| <img width="480" height="640" alt="ATC-2-Flight" src="https://github.com/user-attachments/assets/1c345fa4-de4b-460a-9dd2-4420323c0f00" />| <img width="480" height="640" alt="ATC-3-Voice" src="https://github.com/user-attachments/assets/c47d1a45-7f31-415c-b9ee-782c7055c568" />
+ 
 
 ---
 

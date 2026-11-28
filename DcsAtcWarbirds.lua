@@ -36,7 +36,14 @@ do
     return typeName:match("^(P%-51|TF%-51|P%-47|F4U|Bf%-109|FW%-190|Spitfire|I%-16|Mosquito|C%-47)") ~= nil
   end
 
+  local wwiiCached = nil
+  local wwiiCheckAt = -100
+
   local function isWwiiActive()
+    if wwiiCached == true then return true end
+    local now = (timer and timer.getTime) and timer.getTime() or 0
+    if wwiiCached == false and (now - wwiiCheckAt) < 10.0 then return false end
+    wwiiCheckAt = now
     local ok, res = pcall(function()
       local th = tostring(env and env.mission and env.mission.theatre or "")
       if WWII_THEATRES[th] then return true end
@@ -51,7 +58,8 @@ do
       end
       return false
     end)
-    return ok and res or false
+    wwiiCached = (ok and res) or false
+    return wwiiCached
   end
 
   -- --------------------------------------------------------------------------
@@ -92,8 +100,17 @@ do
             for _, u in ipairs(g:getUnits() or {}) do
               if u and u:isExist() and u:inAir() then
                 local pt = u:getPoint()
-                local groundY = (pt and land and land.getHeight) and (land.getHeight({ x = pt.x, y = pt.z }) or 0) or 0
-                local agl = pt and (pt.y - groundY) or 500
+                -- Fast path: on Normandy/Channel/Marianas max terrain is <450m, so >900m MSL is guaranteed >=90m AGL
+                -- without invoking a DCS land.getHeight() terrain raycast on every aircraft in big furballs!
+                local agl = 500
+                if pt then
+                  if pt.y > 900 then
+                    agl = pt.y
+                  else
+                    local groundY = (land and land.getHeight) and (land.getHeight({ x = pt.x, y = pt.z }) or 0) or 0
+                    agl = pt.y - groundY
+                  end
+                end
                 -- 1944 coastal radar floor: ~300 ft (90 m) AGL (planes on the deck can sneak under!)
                 if agl >= 90 then
                   local uName = clean(u:getName())
@@ -535,8 +552,12 @@ do
   end
 
   local logPath, logPos = nil, nil
+  local lastLogPollAt = -100
   local function pollAtcLog()
     pcall(function()
+      local now = timer.getTime()
+      if (now - lastLogPollAt) < 1.5 then return end
+      lastLogPollAt = now
       if not logPath then
         local h = io.open(lfs.writedir() .. "Scripts\\DcsAtc\\DcsAtcPath.txt", "r")
         if h then
@@ -572,11 +593,17 @@ do
   -- --------------------------------------------------------------------------
   local inboundNotified = {}
   local unitFarFrom = {}
+  local lastInboundTickAt = -100
+  local FAR_DIST_SQ   = 22224 * 22224
+  local IN_MAX_SQ     = 18520 * 18520
+  local IN_MIN_SQ     = 14816 * 14816
 
   local function tickInboundCue()
     pcall(function()
       if not isWwiiActive() then return end
       local now = timer.getTime()
+      if (now - lastInboundTickAt) < 5.0 then return end
+      lastInboundTickAt = now
       for _, side in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
         for _, g in ipairs(coalition.getGroups(side, Group.Category.AIRPLANE) or {}) do
           local gid = g:getID()
@@ -585,17 +612,20 @@ do
               local p = u:getPoint()
               local uName = u:getName()
               unitFarFrom[uName] = unitFarFrom[uName] or {}
+              local farTbl = unitFarFrom[uName]
               for _, af in ipairs(airfields) do
-                local d = math.sqrt((p.x - af.x)^2 + (p.z - af.z)^2)
+                local dx = p.x - af.x
+                local dz = p.z - af.z
+                local dSq = dx * dx + dz * dz
                 -- Mark airfield as "departed/distant" once player is > 12 NM (22,224 m) away
-                if d > 22224 then
-                  unitFarFrom[uName][af.key] = true
-                elseif unitFarFrom[uName][af.key] and d <= 18520 and d >= 14816 then
+                if dSq > FAR_DIST_SQ then
+                  farTbl[af.key] = true
+                elseif farTbl[af.key] and dSq <= IN_MAX_SQ and dSq >= IN_MIN_SQ then
                   -- Player is closing into the 8-10 NM inbound window
                   local nKey = uName .. ":" .. af.key
                   if not inboundNotified[nKey] or (now - inboundNotified[nKey]) > 900 then
                     inboundNotified[nKey] = now
-                    local nm = math.floor((d / 1852) + 0.5)
+                    local nm = math.floor((math.sqrt(dSq) / 1852) + 0.5)
                     trigger.action.outTextForGroup(
                       gid,
                       string.format("[%d NM to %s — Call Tower inbound for pattern entry]", nm, af.name),

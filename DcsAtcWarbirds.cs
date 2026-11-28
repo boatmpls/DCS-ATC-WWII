@@ -705,6 +705,14 @@ namespace DcsAtc
                         else if (!wwii && _origAltimeterUnit != null && !string.Equals(cur, _origAltimeterUnit, StringComparison.OrdinalIgnoreCase))
                             pAlt.SetValue(cfg, _origAltimeterUnit);
                     }
+
+                    // Ensure DebugLog is active in WWII mode so hands-free voice commands always receive Whisper output
+                    if (wwii)
+                    {
+                        PropertyInfo pDbg = cfg.GetType().GetProperty("DebugLog");
+                        if (pDbg != null && pDbg.CanWrite && pDbg.GetValue(cfg) is bool dbgOn && !dbgOn)
+                            pDbg.SetValue(cfg, true);
+                    }
                 }
 
                 // Wrap Wheel.FreqOf if not already wrapped
@@ -975,6 +983,10 @@ namespace DcsAtc
             return false;
         }
 
+        private static DateTime _lastFieldSweepUtc = DateTime.MinValue;
+        private static object _lastFieldsRef = null;
+        private static int _lastFieldsCount = -1;
+
         private static void SyncCrystals(bool wwii)
         {
             try
@@ -988,9 +1000,17 @@ namespace DcsAtc
                 }
 
                 IList fields = _progFieldsField?.GetValue(null) as IList;
-                // 1944 WWII warbirds have NO UHF (225-399 MHz) radio; strip fake UHF freqs
-                // so an idle SRS Expansion UHF radio (e.g. 251.0) never hijacks the active airfield
-                StripWwiiUhf(fields);
+                bool fieldsReplaced = !ReferenceEquals(fields, _lastFieldsRef) || (fields?.Count ?? -1) != _lastFieldsCount;
+                bool periodicSweep = fieldsReplaced || (DateTime.UtcNow - _lastFieldSweepUtc).TotalSeconds >= 5.0;
+                if (periodicSweep)
+                {
+                    _lastFieldsRef = fields;
+                    _lastFieldsCount = fields?.Count ?? -1;
+                    _lastFieldSweepUtc = DateTime.UtcNow;
+                    // 1944 WWII warbirds have NO UHF (225-399 MHz) radio; strip fake UHF freqs
+                    // so an idle SRS Expansion UHF radio (e.g. 251.0) never hijacks the active airfield
+                    StripWwiiUhf(fields);
+                }
 
                 string tmpRoot = Path.GetTempPath();
                 string[] candidates = new[]
@@ -1085,9 +1105,9 @@ namespace DcsAtc
                     EnsureSrsListening(_chA, _chB, _chC);
                     if (logChange) LogCrystalSync(homeAf, destAf);
                 }
-                else
+                else if (periodicSweep)
                 {
-                    // Guard against DCS-ATC reloading airfields mid-session and restoring conflicting stock VHF
+                    // Guard against DCS-ATC reloading airfields mid-session and restoring conflicting stock VHF (every 5s)
                     ClearConflictingCrystalFreqs(fields, homeAf, destAf);
                 }
 
@@ -2021,22 +2041,35 @@ namespace DcsAtc
             return true;
         }
 
+        private static PropertyInfo _winFormsOpenFormsProp;
+        private static DateTime _lastWheelWrapCheckUtc = DateTime.MinValue;
+        private static bool _wheelWrappedOnce = false;
+
         private static void WrapWheelSend()
         {
             if (_whSendField == null) return;
+            // Once the Wheel form is wrapped, only re-check every 5 seconds (zero 500ms AppDomain scans!)
+            if (_wheelWrappedOnce && (DateTime.UtcNow - _lastWheelWrapCheckUtc).TotalSeconds < 5.0) return;
+            _lastWheelWrapCheckUtc = DateTime.UtcNow;
             try
             {
-                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                if (_winFormsOpenFormsProp == null)
                 {
-                    if (!string.Equals(a.GetName().Name, "System.Windows.Forms", StringComparison.OrdinalIgnoreCase)) continue;
-                    Type appType = a.GetType("System.Windows.Forms.Application");
-                    IEnumerable forms = appType?.GetProperty("OpenForms")?.GetValue(null) as IEnumerable;
-                    if (forms == null) break;
-                    foreach (object f in forms)
+                    foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
                     {
-                        if (f != null && f.GetType() == _whType)
-                        {
-                            if (_whSendField.GetValue(f) is Action<string> curSend && curSend.Method.DeclaringType != typeof(WarbirdsRuntime))
+                        if (!string.Equals(a.GetName().Name, "System.Windows.Forms", StringComparison.OrdinalIgnoreCase)) continue;
+                        _winFormsOpenFormsProp = a.GetType("System.Windows.Forms.Application")?.GetProperty("OpenForms");
+                        break;
+                    }
+                }
+                IEnumerable forms = _winFormsOpenFormsProp?.GetValue(null) as IEnumerable;
+                if (forms == null) return;
+                foreach (object f in forms)
+                {
+                    if (f != null && f.GetType() == _whType)
+                    {
+                        _wheelWrappedOnce = true;
+                        if (_whSendField.GetValue(f) is Action<string> curSend && curSend.Method.DeclaringType != typeof(WarbirdsRuntime))
                             {
                                 var origSend = curSend;
                                 Action<string> wrappedSend = (string text) =>
@@ -2116,8 +2149,6 @@ namespace DcsAtc
                             }
                         }
                     }
-                    break;
-                }
             }
             catch { }
         }
@@ -3145,6 +3176,10 @@ namespace DcsAtc
                 string dbgPath = Path.Combine(AppContext.BaseDirectory, "atc-debug.txt");
                 if (!File.Exists(dbgPath)) return;
 
+                // Skip opening FileStream completely when atc-debug.txt has not grown since last poll
+                long curLen = new FileInfo(dbgPath).Length;
+                if (_debugLogPos >= 0 && curLen == _debugLogPos) return;
+
                 using FileStream fs = new(dbgPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 if (_debugLogPos < 0 || fs.Length < _debugLogPos)
                 {
@@ -3643,6 +3678,139 @@ namespace DcsAtc
             }
         }
 
+        private static DateTime _lastAutoGciCallUtc = DateTime.MinValue;
+        private static DateTime _lastPilotGciReqUtc = DateTime.MinValue;
+        private static DateTime _lastPilotDeclareUtc = DateTime.MinValue;
+
+        private static bool ShouldDropVerboseGciCall(string rawText)
+        {
+            if (string.IsNullOrWhiteSpace(rawText)) return false;
+            DateTime now = DateTime.UtcNow;
+
+            // 1. Drop unsolicited modern IFF declare spam ("Fighter Control, trail/middle/lead group, hostile.")
+            if (Regex.IsMatch(rawText, @"^(?:Overlord|Magic|Darkstar|Wizard|Focus|Fighter\s+Control),\s+(?:lead|middle|trail|north|south|east|west|single|first|second|third)?\s*(?:group|formation)[^,]*,\s*(?:hostile|bandit|bogey|friendly)\.?\s*$", RegexOptions.IgnoreCase) &&
+                (now - _lastPilotDeclareUtc).TotalSeconds > 8.0)
+            {
+                return true;
+            }
+
+            // 2. Never throttle pilot-requested replies (Check In, Picture, Bogey Dope, Vector, Declare, Check Out)
+            bool isPilotReply = (now - _lastPilotGciReqUtc).TotalSeconds <= 6.0 ||
+                                Regex.IsMatch(rawText, @"\b(radar\s+contact|receiving\s+you|picture|copy\s+checking\s+out|bears\s+|clean|roger\s+mayday|copy\s+mayday)\b", RegexOptions.IgnoreCase);
+            if (isPilotReply)
+            {
+                _lastAutoGciCallUtc = now;
+                return false;
+            }
+
+            // 3. Throttle unsolicited Fighter Control auto-calls (threat / furball / pop-up) so busy battles don't flood Channel C!
+            //    Keep close-in threats (<= 8 NM or "merged") snappy at 10s; wider threats wait 25s.
+            bool isAutoAlert = Regex.IsMatch(rawText, @"\b(threat|furball|merged|pop[\-\s]?up|new\s+group|new\s+formation)\b", RegexOptions.IgnoreCase);
+            if (isAutoAlert)
+            {
+                bool isClose = rawText.IndexOf("merged", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isClose)
+                {
+                    Match rm = Regex.Match(rawText, @"\bBRAA\s+[a-z]+\s+[a-z]+\s+[a-z]+,\s*(\d+)\b", RegexOptions.IgnoreCase);
+                    if (rm.Success && int.TryParse(rm.Groups[1].Value, out int nm) && nm <= 8)
+                        isClose = true;
+                }
+                double cooldown = isClose ? 10.0 : 25.0;
+                if ((now - _lastAutoGciCallUtc).TotalSeconds < cooldown)
+                    return true;
+                _lastAutoGciCallUtc = now;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Condenses verbose multi-group AWACS broadcasts into crisp, authentic 1944 Fighter Control calls:
+        ///  - Removes duplicate check-in "threat ... receiving you, picture ..." repetition
+        ///  - Caps multi-group pictures to the nearest 2 priority formations (summarizing distant ones > 45 NM)
+        ///  - Strips modern radar aircraft sub-model tags ("FW 190D 9", "Bf 109K 4") -> clean "two bandits" / "single bandit"
+        /// </summary>
+        private static string TrimFighterControlCall(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return s;
+
+            // 1. Deduplicate merged check-in ("Mustang one one, Fighter Control, threat, ... . receiving you, picture, ...")
+            s = Regex.Replace(
+                s,
+                @"(Fighter Control,)\s*threat,\s*[^.]+\.\s*(receiving you\b)",
+                "$1 $2",
+                RegexOptions.IgnoreCase);
+
+            // 2. Simplify modern NATO group geometry labels ("3 groups ladder 47" -> "3 formations")
+            s = Regex.Replace(s, @"\b(\d+)\s+groups?\s+(?:ladder|wall|box|champagne|azimuth|range)\s+\d+\b", "$1 formations", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, @"\b(\d+)\s+groups?\b", "$1 formations", RegexOptions.IgnoreCase);
+
+            // 3. Strip hyper-specific aircraft variant model tags that 1944 ground radar could not read off a scope
+            s = Regex.Replace(
+                s,
+                @",?\s*\b(?:bandit|hostile),\s*(two|three|four|five|six|seven|eight|nine|ten|\d+)\s+contacts?(?:,\s*[A-Za-z0-9\- ]{2,22})?(?=[.,]|$)",
+                ", $1 bandits",
+                RegexOptions.IgnoreCase);
+            s = Regex.Replace(
+                s,
+                @",?\s*\b(?:bandit|hostile),\s*single(?:,\s*[A-Za-z0-9\- ]{2,22})?(?=[.,]|$)",
+                ", single bandit",
+                RegexOptions.IgnoreCase);
+
+            // 4. Cap multi-formation "picture" walls to the nearest 2 formations (max 1 extra within 45 NM) + clean summary
+            if (s.IndexOf("picture,", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string[] parts = Regex.Split(s, @"(?<=\.)\s+");
+                if (parts.Length >= 3)
+                {
+                    var header = new List<string>();
+                    var formSentences = new List<(string Text, int RangeNm, int OrigIdx)>();
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        string p = parts[i].Trim();
+                        if (string.IsNullOrEmpty(p)) continue;
+                        if (Regex.IsMatch(p, @"^(?:Lead|Middle|Trail|North|South|East|West|First|Second|Third|Fourth|Single)\s+formation\b", RegexOptions.IgnoreCase) ||
+                            Regex.IsMatch(p, @"^BRAA\b", RegexOptions.IgnoreCase))
+                        {
+                            int rangeNm = 999;
+                            Match rm = Regex.Match(p, @"\bBRAA\s+[a-z]+\s+[a-z]+\s+[a-z]+,\s*(\d+)\b", RegexOptions.IgnoreCase);
+                            if (rm.Success) int.TryParse(rm.Groups[1].Value, out rangeNm);
+                            formSentences.Add((p, rangeNm, i));
+                        }
+                        else
+                        {
+                            header.Add(p);
+                        }
+                    }
+
+                    if (formSentences.Count > 1)
+                    {
+                        formSentences.Sort((a, b) => a.RangeNm != b.RangeNm ? a.RangeNm.CompareTo(b.RangeNm) : a.OrigIdx.CompareTo(b.OrigIdx));
+                        var kept = new List<string>();
+                        int extraCount = 0;
+                        foreach (var f in formSentences)
+                        {
+                            if (kept.Count == 0 || (kept.Count < 2 && f.RangeNm <= 45))
+                                kept.Add(f.Text);
+                            else
+                                extraCount++;
+                        }
+                        var rebuilt = new List<string>(header);
+                        rebuilt.AddRange(kept);
+                        if (extraCount == 1)
+                            rebuilt.Add("1 additional formation further out.");
+                        else if (extraCount > 1)
+                            rebuilt.Add($"{extraCount} additional formations further out.");
+                        s = string.Join(" ", rebuilt);
+                    }
+                }
+            }
+
+            s = Regex.Replace(s, @"\s{2,}", " ").Trim();
+            s = Regex.Replace(s, @",\s*,", ",");
+            s = Regex.Replace(s, @"\.{2,}", ".");
+            return s;
+        }
+
         public static void TransformTx(object tx)
         {
             if (tx == null || !IsWwii()) return;
@@ -3699,8 +3867,17 @@ namespace DcsAtc
                     }
                 }
 
-                // Suppress modern UHF "on guard" AWACS broadcasts (1944 SCR-522 had no 243.0 Guard receiver!)
-                // and suppress Fighter Control threat/merged handoffs while landing or on the ground.
+                // Track pilot Fighter Control requests so pilot-requested Picture / Bogey Dope / Declare are never throttled
+                if (isPilot && string.Equals(role, "AWACS", StringComparison.OrdinalIgnoreCase))
+                {
+                    _lastPilotGciReqUtc = DateTime.UtcNow;
+                    if (text.IndexOf("declare", StringComparison.OrdinalIgnoreCase) >= 0)
+                        _lastPilotDeclareUtc = DateTime.UtcNow;
+                }
+
+                // Suppress modern UHF "on guard" AWACS broadcasts (1944 SCR-522 had no 243.0 Guard receiver!),
+                // suppress Fighter Control threat/merged handoffs while landing or on the ground,
+                // and filter verbose/redundant modern AWACS IFF & rapid-fire alert spam!
                 if (!isPilot && string.Equals(role, "AWACS", StringComparison.OrdinalIgnoreCase))
                 {
                     if (text.IndexOf("on guard", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -3709,7 +3886,12 @@ namespace DcsAtc
                         return;
                     }
                     if ((IsOnGround() || IsLandingOrRollout()) &&
-                        Regex.IsMatch(text, @"\b(threat|merged|contact\s+(?:overlord|magic|darkstar|fighter\s+control))\b", RegexOptions.IgnoreCase))
+                        Regex.IsMatch(text, @"\b(threat|merged|furball|contact\s+(?:overlord|magic|darkstar|fighter\s+control))\b", RegexOptions.IgnoreCase))
+                    {
+                        DropTx(tx);
+                        return;
+                    }
+                    if (ShouldDropVerboseGciCall(text))
                     {
                         DropTx(tx);
                         return;
@@ -3783,6 +3965,10 @@ namespace DcsAtc
 
                 // 2. Transform Radio Speech & Subtitle Text to 1944 USAAF phraseology & MPH
                 string newText = RewritePhrase1944(text, role, isPilot, isPatternOrFieldCall);
+                if (!isPilot && string.Equals(role, "AWACS", StringComparison.OrdinalIgnoreCase))
+                {
+                    newText = TrimFighterControlCall(newText);
+                }
                 // Strip redundant self-handoff (e.g. Azeville Tower saying "Contact Azeville Tower.")
                 if (!isPilot && !string.IsNullOrEmpty(station) && station.EndsWith(" Tower", StringComparison.OrdinalIgnoreCase))
                 {
@@ -3929,6 +4115,15 @@ namespace DcsAtc
                     else if (string.Equals(normSt, "Crew Chief", StringComparison.OrdinalIgnoreCase))
                     {
                         chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-bryce-medium", "en_US-ryan-medium");
+                    }
+                    else if (string.Equals(role, "Flight", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Keep AI Allied warbird flights on American USAAF voices so en_GB-alan-medium stays exclusively Fighter Control (GCI)!
+                        var usPool = new List<string>();
+                        foreach (string v in new[] { "en_US-ryan-medium", "en_US-bryce-medium" })
+                            if (!v.StartsWith(basePilotVoice, StringComparison.OrdinalIgnoreCase) && HasVoiceModel(v))
+                                usPool.Add(v);
+                        chosen = usPool.Count > 0 ? usPool[(int)(StableStationHash(normSt) % (uint)usPool.Count)] : "en_US-ryan-medium";
                     }
                     else if (!string.IsNullOrEmpty(normHome) && normSt.StartsWith(normHome, StringComparison.OrdinalIgnoreCase))
                     {

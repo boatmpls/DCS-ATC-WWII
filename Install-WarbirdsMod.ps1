@@ -63,6 +63,12 @@ if (Test-Path $CfgPath) {
         Write-Host "Configured 1944 Fighter Control GCI radar sectors in $CfgPath" -ForegroundColor Green
     }
 
+    # Ensure DebugLog is enabled so hands-free Warbirds voice commands ("Channel B Azeville", "Clear of traffic", etc.) work out of the box
+    if (-not $Uninstall -and $cfgNew -match '"DebugLog":\s*false') {
+        $cfgNew = [regex]::Replace($cfgNew, '"DebugLog":\s*false', '"DebugLog": true')
+        Write-Host "Enabled DebugLog in $CfgPath (required for hands-free Warbirds voice commands)" -ForegroundColor Green
+    }
+
     if ($cfgNew -ne $cfg) {
         [IO.File]::WriteAllText($CfgPath, $cfgNew)
         Write-Host "Updated $CfgPath" -ForegroundColor Green

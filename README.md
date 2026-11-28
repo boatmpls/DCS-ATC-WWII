@@ -97,7 +97,8 @@ Forgot what's on each channel mid-flight? Key SRS PTT and say **"Check crystals"
 
 ## Quick Troubleshooting
 
-- **Voice not going through?** Open **SRS Client → Audio**, select your microphone explicitly (instead of Windows Default), and test with **Preview Audio** to confirm green mic bars.
+- **Voice not going through?** Open **SRS Client → Audio**, select your microphone explicitly (instead of Windows Default), and test with **Preview Audio** to confirm green mic bars. *(Keep `DebugLog: true` enabled in DCS-ATC Settings — hands-free Warbirds voice commands read it.)*
+- **Flying huge furballs in VR?** The mod automatically runs DCS-ATC, Piper TTS, and FFmpeg at `BelowNormal` CPU priority; if you want even less background radio chatter in dense AI battles, you can optionally toggle **AI Chatter** or **F10 Drawings** off in DCS-ATC Settings.
 - **Bind a HOTAS / button-box button to open the Radial Wheel:** Set `WheelJoystick` and `WheelButton` (1-based) in `%LOCALAPPDATA%\Programs\DCS-ATC\config.jsonc` (`DcsAtc.exe --buttons` prints your button numbers), then restart `DcsAtc.exe`.
 
 ---

@@ -1,0 +1,15 @@
+# Local build / release / private files
+bin/
+obj/
+release/
+.vs/
+*.user
+*.zip
+*.bak
+*.log
+*.tmp
+.env
+.venv/
+__pycache__/
+Thumbs.db
+desktop.ini

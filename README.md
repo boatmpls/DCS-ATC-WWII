@@ -1,12 +1,10 @@
-[README.md](https://github.com/user-attachments/files/35487922/README.md)
 # DCS-ATC Warbirds Mod (1944 USAAF Edition)
 
 <p align="center">
-  <img width="460" height="600" alt="manual_cover_pilot" src="https://github.com/user-attachments/assets/8ff71b5c-d869-4a2e-aea7-f39597f5a3a1" />
-
+  <img src="manual-art/manual_cover_pilot.jpg" alt="1944 USAAF Pilot pressing SCR-522 radio buttons" width="460">
 </p>
 
-An authentic **1944 WWII USAAF conversion addon** for [**DCS-ATC**](https://github.com/Iceman1991/DCS-ATC-Release) covering **Normandy 2.0**, **The Channel**, and **Marianas WWII** — bringing 4-button SCR-522 Crystal-Sync, a zero-flash **1944 Compass-Rose Radial Wheel**, authentic USAAF phraseology, 2-step/1-step Inbound & Landing with live local pattern traffic, ground-radar Fighter Control (GCI), runway caravan Very pistol flares (including automatic short-final confirming flares), menu-free Crew Chief & Wingman orders, vacuum-tube radio audio, and vintage illustrated cockpit kneeboards.
+An authentic **1944 WWII USAAF conversion addon** for [**DCS-ATC**](https://github.com/Iceman1991/DCS-ATC-Release) covering **Normandy 2.0**, **The Channel**, and **Marianas WWII** — bringing 4-button SCR-522 Crystal-Sync, an ultra-lean 6-slice WWII radial wheel, authentic USAAF phraseology, 2-step/1-step Inbound & Landing with live local pattern traffic, ground-radar Fighter Control (GCI), runway caravan Very pistol flares (including automatic short-final confirming flares), menu-free Crew Chief & Wingman orders, vacuum-tube radio audio, and vintage illustrated cockpit kneeboards.
 
 - **100% Modern-Jet Safe:** Activates automatically only on WWII maps or in WWII warbirds — modern jet missions remain 100% stock DCS-ATC.
 - **100% Multiplayer IC-Safe:** Never modifies core DCS World installation files.
@@ -18,8 +16,7 @@ An authentic **1944 WWII USAAF conversion addon** for [**DCS-ATC**](https://gith
 
 | Section 1 — SCR-522 & Wheel | Section 2 — Sequence of Flight | Section 3 — Voice & GCI Brevity |
 | :---: | :---: | :---: |
-| <img width="480" height="640" alt="ATC-1-Radio" src="https://github.com/user-attachments/assets/d15339e2-9a56-4ef3-9f7a-3f27aa52d978" />| <img width="480" height="640" alt="ATC-2-Flight" src="https://github.com/user-attachments/assets/1c345fa4-de4b-460a-9dd2-4420323c0f00" />| <img width="480" height="640" alt="ATC-3-Voice" src="https://github.com/user-attachments/assets/c47d1a45-7f31-415c-b9ee-782c7055c568" />
- 
+| <img src="warbirds-kneeboard/ATC-1-Radio.png" width="240"> | <img src="warbirds-kneeboard/ATC-2-Flight.png" width="240"> | <img src="warbirds-kneeboard/ATC-3-Voice.png" width="240"> |
 
 ---
 
@@ -47,8 +44,7 @@ This is an **addon** for stock DCS-ATC (tested with **DCS-ATC v0.23.x**). Please
 ## What It Adds
 
 - **1944 SCR-522 Crystal-Sync (Zero Mission Editor Needed):** Automatically reads your warbird's cockpit **A / B / C / D** buttons on spawn and gives each crystal exclusive ownership (shifting conflicting stock map frequencies automatically) — no SRS frequency dialing and no Mission Editor spoilers.
-- **1944 Brass Compass-Rose Radial Wheel:** Vintage E6B parchment-and-brass radial wheel showing your tuned airbase/station, active channel (`CHANNEL A / B / C / D`), and submenu mode in the center hub. Uses a zero-flash `DcsAtcHook.lua` guard, event-driven `FileSystemWatcher` (0.00% idle CPU), pre-baked bezel, and session PNG caching for instant, hitch-free VR & desktop rendering.
-- **Ultra-Lean 6-Slice Menu:** All airfield ops live in one smart **`Tower`** slice (**4 Ground / 5 Airborne**, auto-filtered by phase), plus **`Crew Chief`** (6), **`Flight / Wingman`** (7), **`Fighter Control`** (6, including on-demand **Ground Target Reports**), **`Mayday / Emergency`** (3), and **`General`** (7, including a full-map A–Z Arrival Picker and spoken/banner **`Show Radio Crystals`**).
+- **Ultra-Lean 6-Slice Radial Wheel (Native DCS-ATC Renderer):** Uses stock DCS-ATC's crisp native VR & desktop radial wheel (zero flash, familiar for modern-jet pilots) reorganized into 6 clean WWII slices: all airfield ops live in one smart **`Tower`** slice (**4 Ground / 5 Airborne**, auto-filtered by phase), plus **`Crew Chief`** (6), **`Flight / Wingman`** (7), **`Fighter Control`** (6, including on-demand **Ground Target Reports**), **`Mayday / Emergency`** (3), and **`General`** (7, including a full-map A–Z Arrival Picker and spoken/banner **`Show Radio Crystals`**).
 - **2-Step or 1-Step Inbound & Landing with Live Pattern Traffic & Confirming Flares:**
   - Call **`Inbound`** further out (> 4 NM) for heading, distance, active runway, pattern hand & altitude (`1,100 ft`), wind in MPH, inHg altimeter, and **live local airfield pattern traffic** within 6 NM (*"Pattern is clear"* or *"Caution, one aircraft in the pattern, 2 miles north of the field"*).
   - When close/in sight, call **`Request Permission to Land`** for a crisp clearance and **2 green Very flares** — or skip straight to **`Request Permission to Land`** for everything in one shot!

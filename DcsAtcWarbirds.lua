@@ -456,9 +456,32 @@ do
   end
 
   -- --------------------------------------------------------------------------
-  -- 5. Universal Pyrotechnic Tower Flares & Emergency Flares
+  -- 5. Universal Pyrotechnic Tower Flares & Single-Field Emergency Smoke
   -- --------------------------------------------------------------------------
   local emergencyActive = {}
+  local activeMaydayAfKey = nil
+  local activeMaydayAt = -1000
+  local smokeDroppedAt = {}
+
+  local function triggerSingleMaydayPyro(af)
+    if not af then return end
+    local now = timer.getTime()
+    -- Lock Mayday smoke/flares strictly to ONE airfield per emergency (never pop smoke at multiple strips!)
+    if activeMaydayAfKey and (now - activeMaydayAt) < 600 and activeMaydayAfKey ~= af.key then
+      return
+    end
+    activeMaydayAfKey = af.key
+    activeMaydayAt = now
+    emergencyActive[af.key] = now
+
+    -- Pop orange emergency smoke ONCE per emergency; subsequent Mayday calls fire red beacon flares only
+    local wantSmoke = nil
+    if not smokeDroppedAt[af.key] or (now - smokeDroppedAt[af.key]) > 600 then
+      smokeDroppedAt[af.key] = now
+      wantSmoke = SMOKE.ORANGE
+    end
+    fireVeryFlareSalvo(af, FLARE.RED, wantSmoke and 3 or 2, wantSmoke)
+  end
 
   local function inspectAtcMessage(text)
     if not text or #text < 6 or not isWwiiActive() then return end
@@ -467,17 +490,21 @@ do
     if low:find("information ", 1, true) and low:find("zulu", 1, true) then return end
     if low:match("^atc:") or low:match("^dcs%-atc") then return end
 
+    if low:find("cancel emergency", 1, true) or low:find("emergency cancelled", 1, true) then
+      activeMaydayAfKey = nil
+      return
+    end
+
     local af = findAirfieldByTextOrPlayer(text)
     if not af then return end
 
-    -- A. Emergency / Distress acknowledgement
+    -- A. Emergency / Distress acknowledgement (strictly locked to the single active Mayday airfield)
     if low:find("emergency in progress", 1, true)
        or low:find("priority landing", 1, true)
        or low:find("state nature of emergency", 1, true)
        or (low:find("mayday", 1, true) and (low:find("roger", 1, true) or low:find("cleared", 1, true) or low:find("turn", 1, true) or low:find("proceed", 1, true)))
        or (low:find("emergency", 1, true) and low:find("runway", 1, true)) then
-      emergencyActive[af.key] = timer.getTime()
-      fireVeryFlareSalvo(af, FLARE.RED, 3, SMOKE.ORANGE)
+      triggerSingleMaydayPyro(af)
       return
     end
 
@@ -643,66 +670,13 @@ do
   end
 
   -- --------------------------------------------------------------------------
-  -- 7. Battle-Damage / Engine-Out Automatic Homing Flares
+  -- 7. Battle-Damage Watcher (Reserved — Smoke/Flares Strictly Driven by Mayday)
   -- --------------------------------------------------------------------------
-  local damagedUnits = {}
-
-  local function setupDamageWatcher()
-    world.addEventHandler({
-      onEvent = function(_, e)
-        pcall(function()
-          if not e or not isWwiiActive() then return end
-          local u = e.target or e.initiator
-          if not u or not u.isExist or not u:isExist() or not u.getPlayerName or not u:getPlayerName() then return end
-          if not u:inAir() or not isWarbirdType(u:getTypeName()) then return end
-          if e.id == world.event.S_EVENT_HIT or e.id == world.event.S_EVENT_ENGINE_SHUTDOWN then
-            local lifeRatio = (u:getLife() or 1) / math.max(1, u:getLife0() or 1)
-            if e.id == world.event.S_EVENT_ENGINE_SHUTDOWN or lifeRatio < 0.88 then
-              damagedUnits[u:getName()] = timer.getTime()
-              local p = u:getPoint()
-              local nearest, bestD = nil, 28000
-              for _, af in ipairs(airfields) do
-                local d = math.sqrt((p.x - af.x)^2 + (p.z - af.z)^2)
-                if d < bestD then nearest, bestD = af, d end
-              end
-              if nearest then
-                emergencyActive[nearest.key] = timer.getTime()
-                fireVeryFlareSalvo(nearest, FLARE.RED, 3, SMOKE.ORANGE)
-              end
-            end
-          end
-        end)
-      end
-    })
-  end
-
-  local lastHomingAt = 0
-  local function tickDamagedHoming()
-    pcall(function()
-      local now = timer.getTime()
-      if now - lastHomingAt < 20 then return end
-      for uName, tHit in pairs(damagedUnits) do
-        if now - tHit > 1200 then
-          damagedUnits[uName] = nil
-        else
-          local u = Unit.getByName(uName)
-          if u and u:isExist() and u:inAir() then
-            local p = u:getPoint()
-            for _, af in ipairs(airfields) do
-              local d = math.sqrt((p.x - af.x)^2 + (p.z - af.z)^2)
-              if d < 9260 then
-                lastHomingAt = now
-                fireVeryFlareSalvo(af, FLARE.GREEN, 2, nil)
-                break
-              end
-            end
-          else
-            damagedUnits[uName] = nil
-          end
-        end
-      end
-    end)
-  end
+  -- Intentionally does NOT pop unrequested smoke/flares at random overflown airfields
+  -- when taking flak/gunfire; only the pilot's actual Mayday call lights up the single
+  -- locked emergency airfield!
+  local function setupDamageWatcher() end
+  local function tickDamagedHoming() end
 
   -- --------------------------------------------------------------------------
   -- 8. 1944 SCR-522 Crystal-Sync (Auto-Reads Cockpit Ch A / B / C / D)
@@ -913,13 +887,12 @@ do
         return
       end
 
-      -- If this is a Warbirds Mayday redirect banner, immediately light up the redirected nearest airfield
-      -- with 3 Red Very Flares + Orange Emergency Smoke!
+      -- If this is a Warbirds Mayday redirect banner, light up ONLY the single locked emergency airfield
+      -- with 3 Red Very Flares + Orange Smoke (smoke popped once per emergency!)
       if msg:find("%[MAYDAY%]") then
         local af = findAirfieldByTextOrPlayer(msg)
         if af then
-          emergencyActive[af.key] = timer.getTime()
-          fireVeryFlareSalvo(af, FLARE.RED, 3, SMOKE.ORANGE)
+          triggerSingleMaydayPyro(af)
         end
       end
 

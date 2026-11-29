@@ -457,6 +457,9 @@ namespace DcsAtc
                     words["field"]         = "airfield";
                     words["strip"]         = "airfield";
                     words["dispersal"]     = "parking";
+                    words["injun"]         = "engine";
+                    words["spectre"]       = "vector";
+                    words["sole"]          = "soul";
                 }
                 FieldInfo notCsField = _twType?.GetField("NotCallsign", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
                 if (notCsField?.GetValue(null) is HashSet<string> notCs)
@@ -834,6 +837,7 @@ namespace DcsAtc
         private static double _chA, _chB, _chC, _chD;
         private static object _boundHomeAf, _boundDestAf, _manualDestAf;
         private static double _boundChA, _boundChB, _boundChC;
+        private static bool _sameFreqHandedToDest;
         private static double? _origAwacsFreq;
         private static readonly Dictionary<object, Dictionary<string, double[]>> _origAfOwn = new();
         private static readonly Dictionary<object, double> _origAfVhf = new();
@@ -1040,7 +1044,9 @@ namespace DcsAtc
                     _crystalDestName = "";
                     _manualDestAf = null;
                     _departedCalled = false;
+                    _sameFreqHandedToDest = false;
                     _inboundCheckedAf = null;
+                    _emergencyLockedAf = null;
                     _landingClearedAtUtc = DateTime.MinValue;
                     _chA = _chB = _chC = _chD = 0;
 
@@ -1068,39 +1074,60 @@ namespace DcsAtc
                 object homeAf = FindFieldByName(fields, _crystalHomeName);
                 object destAf = ResolveDestAirfield(fields, homeAf);
 
+                // Reset departure flag once back on the ground so next takeoff gets "Clear of Traffic" again
+                if (_departedCalled && IsOnGround())
+                    _departedCalled = false;
+
+                // When Channel A and Channel B share the exact same cockpit frequency (e.g. both 124.00 MHz),
+                // give that frequency EXCLUSIVELY to one airfield at a time so Home (Ch A) can NEVER hijack
+                // Arrival (Ch B) calls after departure!
+                bool sameFreqAB = _chA > 0 && _chB > 0 && Math.Abs(_chA - _chB) < 0.005;
+                bool farFromHome = !IsOnGround() && homeAf != null && TryGetPlayerPos(out double pxH, out double pzH) &&
+                                   GetDistanceNmToAirfield(homeAf, pxH, pzH) > 3.0;
+                bool handoffToDest = sameFreqAB && destAf != null && !ReferenceEquals(destAf, homeAf) &&
+                                     (_departedCalled || _inboundCheckedAf != null || _emergencyLockedAf != null || farFromHome);
+
+                object activeHome = (sameFreqAB && handoffToDest) ? null : homeAf;
+                object activeDest = (sameFreqAB && !handoffToDest) ? null : destAf;
+
                 bool afChanged = !ReferenceEquals(homeAf, _boundHomeAf) ||
                                  !ReferenceEquals(destAf, _boundDestAf) ||
+                                 handoffToDest != _sameFreqHandedToDest ||
                                  Math.Abs(_chA - _boundChA) > 0.001 ||
                                  Math.Abs(_chB - _boundChB) > 0.001 ||
-                                 (homeAf != null && _chA > 0 && !HasCrystalFreq(homeAf, _chA)) ||
-                                 (destAf != null && !ReferenceEquals(destAf, homeAf) && _chB > 0 && !HasCrystalFreq(destAf, _chB));
+                                 (activeHome != null && _chA > 0 && !HasCrystalFreq(activeHome, _chA)) ||
+                                 (activeDest != null && !ReferenceEquals(activeDest, activeHome) && _chB > 0 && !HasCrystalFreq(activeDest, _chB));
 
                 if (afChanged)
                 {
-                    if (!ReferenceEquals(_boundHomeAf, homeAf)) RestoreAirfieldOwn(_boundHomeAf);
-                    if (!ReferenceEquals(_boundDestAf, destAf) && !ReferenceEquals(_boundDestAf, homeAf)) RestoreAirfieldOwn(_boundDestAf);
+                    if (!ReferenceEquals(_boundHomeAf, activeHome)) RestoreAirfieldOwn(_boundHomeAf);
+                    if (!ReferenceEquals(_boundDestAf, activeDest) && !ReferenceEquals(_boundDestAf, activeHome)) RestoreAirfieldOwn(_boundDestAf);
+                    if (activeHome == null && homeAf != null) RestoreAirfieldOwn(homeAf);
+                    if (activeDest == null && destAf != null && !ReferenceEquals(destAf, homeAf)) RestoreAirfieldOwn(destAf);
 
-                    if (homeAf != null && _chA > 0)
+                    if (activeHome != null && _chA > 0)
                     {
-                        if (ReferenceEquals(homeAf, destAf) && _chB > 0 && Math.Abs(_chB - _chA) > 0.001)
-                            ApplyCrystalFreqsToAirfield(homeAf, new double[] { _chA, _chB });
+                        if (ReferenceEquals(activeHome, activeDest) && _chB > 0 && Math.Abs(_chB - _chA) > 0.001)
+                            ApplyCrystalFreqsToAirfield(activeHome, new double[] { _chA, _chB });
                         else
-                            ApplyCrystalFreqsToAirfield(homeAf, new double[] { _chA });
+                            ApplyCrystalFreqsToAirfield(activeHome, new double[] { _chA });
                     }
 
-                    if (destAf != null && !ReferenceEquals(destAf, homeAf) && _chB > 0)
+                    if (activeDest != null && !ReferenceEquals(activeDest, activeHome) && _chB > 0)
                     {
-                        ApplyCrystalFreqsToAirfield(destAf, new double[] { _chB });
+                        ApplyCrystalFreqsToAirfield(activeDest, new double[] { _chB });
                     }
 
-                    // Ensure NO other airfield on the map holds a conflicting stock VHF freq (e.g. Abbeville Drucat 118.05)
-                    ClearConflictingCrystalFreqs(fields, homeAf, destAf);
+                    // Ensure NO other airfield on the map (including Home when handed off to Dest on the same freq!)
+                    // holds a conflicting stock VHF freq!
+                    ClearConflictingCrystalFreqs(fields, activeHome, activeDest);
 
                     bool logChange = !ReferenceEquals(homeAf, _boundHomeAf) || !ReferenceEquals(destAf, _boundDestAf) || Math.Abs(_chA - _boundChA) > 0.001 || Math.Abs(_chB - _boundChB) > 0.001;
                     _boundHomeAf = homeAf;
                     _boundDestAf = destAf;
                     _boundChA = _chA;
                     _boundChB = _chB;
+                    _sameFreqHandedToDest = handoffToDest;
 
                     EnsureSrsListening(_chA, _chB, _chC);
                     if (logChange) LogCrystalSync(homeAf, destAf);
@@ -1108,12 +1135,8 @@ namespace DcsAtc
                 else if (periodicSweep)
                 {
                     // Guard against DCS-ATC reloading airfields mid-session and restoring conflicting stock VHF (every 5s)
-                    ClearConflictingCrystalFreqs(fields, homeAf, destAf);
+                    ClearConflictingCrystalFreqs(fields, activeHome, activeDest);
                 }
-
-                // Reset departure flag once back on the ground so next takeoff gets "Clear of Traffic" again
-                if (_departedCalled && IsOnGround())
-                    _departedCalled = false;
 
                 bool gciNeedsSync = _chC > 0 && (Math.Abs(_chC - _boundChC) > 0.001 || !HasCrystalGciFreq(_chC));
                 if (gciNeedsSync)
@@ -1904,7 +1927,7 @@ namespace DcsAtc
 
         private static void TriggerMaydayEmergencyRedirect(bool speakCrew = true, bool force = false)
         {
-            if (!force && (DateTime.UtcNow - _lastMaydayRedirectAt).TotalSeconds < 12.0) return;
+            if (!force && (DateTime.UtcNow - _lastMaydayRedirectAt).TotalSeconds < 25.0) return;
 
             try
             {
@@ -1912,15 +1935,18 @@ namespace DcsAtc
                 if (bestAf == null) return;
 
                 object solo = GetActivePilot();
-                // If pilot is ALREADY on approach to an emergency/active field within 6 NM and within 2.5 NM of nearest,
-                // keep that field locked on Channel B so a second Mayday call never steals Ch B mid-approach!
+                // If pilot ALREADY locked an emergency field OR already checked in Inbound to their Channel B field
+                // within 8 NM (and within 3 NM of nearest), keep that field locked so Mayday never yanks them off approach!
                 if (!force && solo != null && TryGetPlayerPos(out double px, out double pz))
                 {
-                    object curAf = _emergencyLockedAf ?? GetSoloActiveAirfield(solo);
+                    object curAf = _emergencyLockedAf ?? _inboundCheckedAf ?? GetSoloActiveAirfield(solo);
                     if (curAf != null && !ReferenceEquals(curAf, bestAf))
                     {
                         double curNm = GetDistanceNmToAirfield(curAf, px, pz);
-                        if (curNm <= 6.5 && (curNm - distNm) <= 2.5)
+                        bool keepLockedEmg = _emergencyLockedAf != null && curNm <= 15.0;
+                        bool keepInbound   = _inboundCheckedAf != null && curNm <= 8.0 && (curNm - distNm) <= 3.0;
+                        bool keepActive    = curNm <= 6.5 && (curNm - distNm) <= 2.5;
+                        if (keepLockedEmg || keepInbound || keepActive)
                         {
                             bestAf = curAf;
                             distNm = curNm;
@@ -2592,8 +2618,9 @@ namespace DcsAtc
                 string msg = signOffs[(_signOffIdx++) % signOffs.Length];
                 EnqueueTowerVoice($"{afSpoken} Tower", msg);
 
-                // Hand off active/pinned airfield cleanly to Channel B arrival (if set) so switching to Channel B works
-                // immediately even when Channel A and Channel B share the same cockpit frequency (e.g. both 124.00 MHz)!
+                // Hand off active/pinned airfield cleanly to Channel B arrival (if set) AND immediately transfer
+                // exclusive crystal ownership if Ch A == Ch B (e.g. both 124.00 MHz)!
+                SyncCrystals(true);
                 object nextDest = _boundDestAf ?? _manualDestAf;
                 if (solo != null && nextDest != null && !ReferenceEquals(nextDest, af))
                     PinPlayerToAirfield(solo, nextDest);
@@ -2607,6 +2634,7 @@ namespace DcsAtc
             {
                 _landingClearedAtUtc = DateTime.MinValue;
                 _inboundCheckedAf = null;
+                _emergencyLockedAf = null;
                 _shortFinalFlareAf = null;
                 _shortFinalFlareFired = false;
                 object solo = GetActivePilot();
@@ -3267,10 +3295,10 @@ namespace DcsAtc
                     }
 
                     // Mayday / Pan-Pan on ANY channel (A, B, C, or D): auto-lock Channel B to nearest friendly airfield
-                    // with both 1-line DCS banner cue AND spoken headset response!
+                    // with 1-line DCS banner cue (Fighter Control / Tower answers directly — no duplicate mid-air Crew Chief voice!)
                     if (Regex.IsMatch(low, @"\b(mayday|pan\s+pan)\b"))
                     {
-                        TriggerMaydayEmergencyRedirect(speakCrew: true);
+                        TriggerMaydayEmergencyRedirect(speakCrew: false);
                     }
 
                     // On-demand Radio Crystal Reminder ("check crystals", "show crystals", "radio card")
@@ -3662,7 +3690,7 @@ namespace DcsAtc
                     if (activeFreqs.Length > 0)
                         _txFreqsField?.SetValue(tx, activeFreqs);
                 }
-                _txStressField?.SetValue(tx, true);
+                _txStressField?.SetValue(tx, false);
                 LockPilotVoice(tx, _txStationField?.GetValue(tx) as string ?? "", isAwacs ? "AWACS" : "Tower", false);
                 return true;
             }
@@ -3688,8 +3716,13 @@ namespace DcsAtc
             DateTime now = DateTime.UtcNow;
 
             // 1. Drop unsolicited modern IFF declare spam ("Fighter Control, trail/middle/lead group, hostile.")
-            if (Regex.IsMatch(rawText, @"^(?:Overlord|Magic|Darkstar|Wizard|Focus|Fighter\s+Control),\s+(?:lead|middle|trail|north|south|east|west|single|first|second|third)?\s*(?:group|formation)[^,]*,\s*(?:hostile|bandit|bogey|friendly)\.?\s*$", RegexOptions.IgnoreCase) &&
+            //    and verbose modern radar track-management chatter ("groups combined", "group split")
+            if (Regex.IsMatch(rawText, @"^(?:Overlord|Magic|Darkstar|Wizard|Focus|Fighter\s+Control),\s+(?:lead|middle|trail|north|south|east|west|northeast|northwest|southeast|southwest|single|first|second|third)?\s*(?:group|formation)[^,]*,\s*(?:hostile|bandit|bogey|friendly)\.?\s*$", RegexOptions.IgnoreCase) &&
                 (now - _lastPilotDeclareUtc).TotalSeconds > 8.0)
+            {
+                return true;
+            }
+            if (Regex.IsMatch(rawText, @"\b(?:groups?\s+combined|group\s+split|formation\s+split)\b", RegexOptions.IgnoreCase))
             {
                 return true;
             }
@@ -3915,11 +3948,12 @@ namespace DcsAtc
                     }
                 }
 
-                // Suppress modern FAA phone-number pilot deviations ("possible pilot deviation, advise ready to copy DSN...")
+                // Suppress modern FAA phone-number pilot deviations ("possible pilot deviation, advise ready to copy DSN..."),
+                // modern MSAW radar low-altitude alerts & altitude-monitoring nags ("check altitude, climb and maintain 2300 feet"),
                 // and conflicting stock landing nags when Warbirds has already cleared the pilot to land!
                 if (!isPilot)
                 {
-                    if (Regex.IsMatch(text, @"\b(possible\s+pilot\s+deviation|advise\s+ready\s+to\s+copy|advise\s+you\s+at\s+d\s*s\s*n|d\s*s\s*n\s+(?:three|one|two|four|five|six|seven|eight|nine|zero|\d))\b", RegexOptions.IgnoreCase))
+                    if (Regex.IsMatch(text, @"\b(possible\s+pilot\s+deviation|advise\s+ready\s+to\s+copy|advise\s+you\s+at\s+d\s*s\s*n|d\s*s\s*n\s+(?:three|one|two|four|five|six|seven|eight|nine|zero|\d)|low\s+altitude\s+alert|check\s+your\s+altitude\s+immediately|check\s+altitude,\s*(?:climb|descend|pattern\s+altitude)|terrain\s+alert|the\s+m\s*v\s*a\s+in\s+your\s+area|minimum\s+safe\s+altitude\s+in\s+your\s+area)\b", RegexOptions.IgnoreCase))
                     {
                         DropTx(tx);
                         return;

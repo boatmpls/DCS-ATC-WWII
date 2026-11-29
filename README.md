@@ -22,10 +22,11 @@ An authentic **1944 WWII USAAF conversion addon** for [**DCS-ATC**](https://gith
 
 ## Prerequisites
 
-This is an **addon** for stock DCS-ATC (tested with **DCS-ATC v0.23.x**). Please install these first:
+This is an **addon** for stock DCS-ATC. Please install these first:
 1. **DCS World** (with Normandy 2.0, The Channel, or Marianas WWII + any WWII warbird)
 2. **DCS-SimpleRadio Standalone (SRS)** — [Download](https://github.com/ciribob/DCS-SimpleRadioStandalone/releases)
-3. **DCS-ATC** by **Iceman1991** — [Download](https://github.com/Iceman1991/DCS-ATC-Release/releases) *(installed in `%LOCALAPPDATA%\Programs\DCS-ATC`)*
+3. **DCS-ATC** by **Iceman1991** — [All Releases](https://github.com/Iceman1991/DCS-ATC-Release/releases) *(installed in `%LOCALAPPDATA%\Programs\DCS-ATC`)*
+   - **Verified / Tested Version:** **`DCS-ATC v0.23.6-alpha`** — [Find v0.23.6-alpha on GitHub Releases](https://github.com/Iceman1991/DCS-ATC-Release/releases?q=0.23.6-alpha) *(if a newer DCS-ATC update ever changes internals, install `0.23.6-alpha` for guaranteed 100% compatibility).*
 
 ---
 

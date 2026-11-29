@@ -2,7 +2,7 @@
 # Build-Release.ps1 — Build DcsAtcWarbirds.dll & Package GitHub Release ZIP
 # ============================================================================
 param(
-    [string]$Version = "v1.0",
+    [string]$Version = "v1.0.1",
     [string[]]$ExtraPrivacyTerms = @()
 )
 $ErrorActionPreference = 'Stop'

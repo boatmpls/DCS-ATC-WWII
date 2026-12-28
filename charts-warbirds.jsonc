@@ -5733,5 +5733,174 @@
         }
       }
     }
+  },
+  // Marianas WWII (1944 Pacific — Guam, Rota, Tinian, Saipan, Pagan)
+  "Agana Airfield": {
+    "pattern_ft": 1300,
+    "arrdep_max_ft": 1800,
+    "ctr_top_ft": 2300,
+    "crp": {
+      "APRA_HARBOR": [-4500, -19500],
+      "TUMON_BAY": [3500, -2500],
+      "ROTA_CHANNEL": [42000, 28000]
+    },
+    "rwy": {
+      "06": { "hand": "left", "initial_nm": 3.0, "entry": { "APRA_HARBOR": { "via": "overhead" }, "TUMON_BAY": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "APRA_HARBOR": {}, "TUMON_BAY": {}, "ROTA_CHANNEL": {} } },
+      "24": { "hand": "left", "initial_nm": 3.0, "entry": { "APRA_HARBOR": { "via": "overhead" }, "TUMON_BAY": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "APRA_HARBOR": {}, "TUMON_BAY": {}, "ROTA_CHANNEL": {} } }
+    }
+  },
+  "Orote Airfield": {
+    "pattern_ft": 1100,
+    "arrdep_max_ft": 1600,
+    "ctr_top_ft": 2100,
+    "crp": {
+      "APRA_HARBOR": [-4500, -19500],
+      "TUMON_BAY": [3500, -2500],
+      "ROTA_CHANNEL": [42000, 28000]
+    },
+    "rwy": {
+      "07": { "hand": "left", "initial_nm": 3.0, "entry": { "APRA_HARBOR": { "via": "overhead" }, "TUMON_BAY": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "APRA_HARBOR": {}, "TUMON_BAY": {}, "ROTA_CHANNEL": {} } },
+      "25": { "hand": "left", "initial_nm": 3.0, "entry": { "APRA_HARBOR": { "via": "overhead" }, "TUMON_BAY": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "APRA_HARBOR": {}, "TUMON_BAY": {}, "ROTA_CHANNEL": {} } }
+    }
+  },
+  "Northwest Field": {
+    "pattern_ft": 1500,
+    "arrdep_max_ft": 2000,
+    "ctr_top_ft": 2500,
+    "crp": {
+      "TUMON_BAY": [3500, -2500],
+      "APRA_HARBOR": [-4500, -19500],
+      "ROTA_CHANNEL": [42000, 28000]
+    },
+    "rwy": {
+      "06": { "hand": "left", "initial_nm": 3.0, "entry": { "TUMON_BAY": { "via": "overhead" }, "APRA_HARBOR": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "TUMON_BAY": {}, "APRA_HARBOR": {}, "ROTA_CHANNEL": {} } },
+      "24": { "hand": "left", "initial_nm": 3.0, "entry": { "TUMON_BAY": { "via": "overhead" }, "APRA_HARBOR": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "TUMON_BAY": {}, "APRA_HARBOR": {}, "ROTA_CHANNEL": {} } }
+    }
+  },
+  "Airfield 3": {
+    "pattern_ft": 1500,
+    "arrdep_max_ft": 2000,
+    "ctr_top_ft": 2500,
+    "crp": {
+      "TUMON_BAY": [3500, -2500],
+      "APRA_HARBOR": [-4500, -19500],
+      "ROTA_CHANNEL": [42000, 28000]
+    },
+    "rwy": {
+      "06": { "hand": "left", "initial_nm": 3.0, "entry": { "TUMON_BAY": { "via": "overhead" }, "APRA_HARBOR": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "TUMON_BAY": {}, "APRA_HARBOR": {}, "ROTA_CHANNEL": {} } },
+      "24": { "hand": "left", "initial_nm": 3.0, "entry": { "TUMON_BAY": { "via": "overhead" }, "APRA_HARBOR": { "via": "overhead" }, "ROTA_CHANNEL": { "via": "overhead" } }, "exit": { "TUMON_BAY": {}, "APRA_HARBOR": {}, "ROTA_CHANNEL": {} } }
+    }
+  },
+  "Rota Airfield": {
+    "pattern_ft": 1600,
+    "arrdep_max_ft": 2100,
+    "ctr_top_ft": 2600,
+    "crp": {
+      "ROTA_CHANNEL": [42000, 28000],
+      "SONGSONG_HARBOR": [74000, 42000],
+      "TINIAN_CHANNEL": [145000, 78000]
+    },
+    "rwy": {
+      "09": { "hand": "left", "initial_nm": 3.0, "entry": { "ROTA_CHANNEL": { "via": "overhead" }, "SONGSONG_HARBOR": { "via": "overhead" }, "TINIAN_CHANNEL": { "via": "overhead" } }, "exit": { "ROTA_CHANNEL": {}, "SONGSONG_HARBOR": {}, "TINIAN_CHANNEL": {} } },
+      "27": { "hand": "left", "initial_nm": 3.0, "entry": { "ROTA_CHANNEL": { "via": "overhead" }, "SONGSONG_HARBOR": { "via": "overhead" }, "TINIAN_CHANNEL": { "via": "overhead" } }, "exit": { "ROTA_CHANNEL": {}, "SONGSONG_HARBOR": {}, "TINIAN_CHANNEL": {} } }
+    }
+  },
+  "Gurguan Point Airfield": {
+    "pattern_ft": 1200,
+    "arrdep_max_ft": 1700,
+    "ctr_top_ft": 2200,
+    "crp": {
+      "TINIAN_CHANNEL": [145000, 78000],
+      "TINIAN_HARBOR": [161000, 91000],
+      "MT_TAPOCHAU": [188000, 102000]
+    },
+    "rwy": {
+      "08": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_CHANNEL": { "via": "overhead" }, "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" } }, "exit": { "TINIAN_CHANNEL": {}, "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {} } },
+      "26": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_CHANNEL": { "via": "overhead" }, "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" } }, "exit": { "TINIAN_CHANNEL": {}, "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {} } }
+    }
+  },
+  "Ushi Point Airfield": {
+    "pattern_ft": 1300,
+    "arrdep_max_ft": 1800,
+    "ctr_top_ft": 2300,
+    "crp": {
+      "TINIAN_CHANNEL": [145000, 78000],
+      "TINIAN_HARBOR": [161000, 91000],
+      "MT_TAPOCHAU": [188000, 102000]
+    },
+    "rwy": {
+      "08": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_CHANNEL": { "via": "overhead" }, "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" } }, "exit": { "TINIAN_CHANNEL": {}, "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {} } },
+      "26": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_CHANNEL": { "via": "overhead" }, "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" } }, "exit": { "TINIAN_CHANNEL": {}, "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {} } }
+    }
+  },
+  "Charon Kanoa Strip": {
+    "pattern_ft": 1000,
+    "arrdep_max_ft": 1500,
+    "ctr_top_ft": 2000,
+    "crp": {
+      "TINIAN_HARBOR": [161000, 91000],
+      "MT_TAPOCHAU": [188000, 102000],
+      "TANAPAG_HARBOR": [192000, 100000]
+    },
+    "rwy": {
+      "02": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" } }, "exit": { "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {} } },
+      "20": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" } }, "exit": { "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {} } }
+    }
+  },
+  "Isley Field": {
+    "pattern_ft": 1200,
+    "arrdep_max_ft": 1700,
+    "ctr_top_ft": 2200,
+    "crp": {
+      "TINIAN_HARBOR": [161000, 91000],
+      "MT_TAPOCHAU": [188000, 102000],
+      "TANAPAG_HARBOR": [192000, 100000]
+    },
+    "rwy": {
+      "07": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" } }, "exit": { "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {} } },
+      "25": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" } }, "exit": { "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {} } }
+    }
+  },
+  "Kagman Point Airfield": {
+    "pattern_ft": 1200,
+    "arrdep_max_ft": 1700,
+    "ctr_top_ft": 2200,
+    "crp": {
+      "TINIAN_HARBOR": [161000, 91000],
+      "MT_TAPOCHAU": [188000, 102000],
+      "TANAPAG_HARBOR": [192000, 100000]
+    },
+    "rwy": {
+      "09": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" } }, "exit": { "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {} } },
+      "27": { "hand": "left", "initial_nm": 3.0, "entry": { "TINIAN_HARBOR": { "via": "overhead" }, "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" } }, "exit": { "TINIAN_HARBOR": {}, "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {} } }
+    }
+  },
+  "Marpi Point Strip": {
+    "pattern_ft": 1100,
+    "arrdep_max_ft": 1600,
+    "ctr_top_ft": 2100,
+    "crp": {
+      "MT_TAPOCHAU": [188000, 102000],
+      "TANAPAG_HARBOR": [192000, 100000],
+      "TINIAN_HARBOR": [161000, 91000]
+    },
+    "rwy": {
+      "06": { "hand": "left", "initial_nm": 3.0, "entry": { "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" }, "TINIAN_HARBOR": { "via": "overhead" } }, "exit": { "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {}, "TINIAN_HARBOR": {} } },
+      "24": { "hand": "left", "initial_nm": 3.0, "entry": { "MT_TAPOCHAU": { "via": "overhead" }, "TANAPAG_HARBOR": { "via": "overhead" }, "TINIAN_HARBOR": { "via": "overhead" } }, "exit": { "MT_TAPOCHAU": {}, "TANAPAG_HARBOR": {}, "TINIAN_HARBOR": {} } }
+    }
+  },
+  "Pagan Airstrip": {
+    "pattern_ft": 1100,
+    "arrdep_max_ft": 1600,
+    "ctr_top_ft": 2100,
+    "crp": {
+      "PAGAN_BAY": [512000, 104000],
+      "MT_PAGAN": [516000, 110000],
+      "SOUTH_CHANNEL": [475000, 106000]
+    },
+    "rwy": {
+      "11": { "hand": "left", "initial_nm": 3.0, "entry": { "PAGAN_BAY": { "via": "overhead" }, "MT_PAGAN": { "via": "overhead" }, "SOUTH_CHANNEL": { "via": "overhead" } }, "exit": { "PAGAN_BAY": {}, "MT_PAGAN": {}, "SOUTH_CHANNEL": {} } },
+      "29": { "hand": "left", "initial_nm": 3.0, "entry": { "PAGAN_BAY": { "via": "overhead" }, "MT_PAGAN": { "via": "overhead" }, "SOUTH_CHANNEL": { "via": "overhead" } }, "exit": { "PAGAN_BAY": {}, "MT_PAGAN": {}, "SOUTH_CHANNEL": {} } }
+    }
   }
 }

@@ -72,10 +72,23 @@ do
     return v, ceil
   end
 
+  -- Suppress per-barrel S_EVENT_SHOOTING_START ("X;guns") disk spam & modern "guns."
+  -- wingman chatter in WWII furballs (completely inert on modern jet maps/missions).
+  DCSATC_WARBIRDS_SKIP_GUNS = function()
+    return isWwiiActive()
+  end
+
+  local wcDeadRadars = {}
+  local wcRadarsAlive, wcRadarsTotal = nil, nil
+  local wcPlayerUnitName = nil
+  local wcMaydayLogged = {}
+
   -- 1944 Chain Home / Normandy Coastal GCI Radar & Observer Corps:
   -- Ensures Fighter Control (Channel C) detects all airborne hostile aircraft
   -- above ~300 ft AGL (90 m) on WWII maps even when no EWR/AWACS unit is placed
   -- in the Mission Editor. Completely inert on modern maps / modern jets.
+  -- When running a Warclock 1944 mission and all friendly coastal radars are
+  -- knocked out, gracefully degrades to ~25 NM Observer Corps visual plots!
   DCSATC_WARBIRDS_GCI = function(D, cleanFn)
     pcall(function()
       if not isWwiiActive() or type(D) ~= "table" then return end
@@ -89,8 +102,31 @@ do
         if rs then hasR[tonumber(rs)] = true end
       end
 
+      local observerRangeSq = 46300 * 46300
+      local friendlyAfs = nil
+      local function nearFriendlyField(side, pt)
+        if not friendlyAfs then
+          friendlyAfs = {}
+          for _, ab in ipairs(coalition.getAirbases(side) or {}) do
+            if ab and ab:isExist() then
+              local ap = ab:getPoint()
+              if ap then friendlyAfs[#friendlyAfs + 1] = ap end
+            end
+          end
+        end
+        for _, ap in ipairs(friendlyAfs) do
+          local dx, dz = pt.x - ap.x, pt.z - ap.z
+          if (dx * dx + dz * dz) <= observerRangeSq then return true end
+        end
+        return false
+      end
+
       for side = 1, 2 do
         local enemySide = 3 - side
+        local wcObserverOnly = (type(DCSCAMP_ATC) == "table" and tonumber(DCSCAMP_ATC.side) == side
+          and (tonumber(wcRadarsTotal or DCSCAMP_ATC.radarsTotal) or 0) > 0
+          and (tonumber(wcRadarsAlive or DCSCAMP_ATC.radarsAlive) or 0) == 0)
+        friendlyAfs = nil
         if not hasR[side] then
           D[#D + 1] = "R;" .. side
           hasR[side] = true
@@ -100,25 +136,31 @@ do
             for _, u in ipairs(g:getUnits() or {}) do
               if u and u:isExist() and u:inAir() then
                 local pt = u:getPoint()
-                -- Fast path: on Normandy/Channel/Marianas max terrain is <450m, so >900m MSL is guaranteed >=90m AGL
-                -- without invoking a DCS land.getHeight() terrain raycast on every aircraft in big furballs!
-                local agl = 500
-                if pt then
-                  if pt.y > 900 then
-                    agl = pt.y
-                  else
-                    local groundY = (land and land.getHeight) and (land.getHeight({ x = pt.x, y = pt.z }) or 0) or 0
-                    agl = pt.y - groundY
-                  end
+                local visible = true
+                if wcObserverOnly and pt then
+                  visible = nearFriendlyField(side, pt)
                 end
-                -- 1944 coastal radar floor: ~300 ft (90 m) AGL (planes on the deck can sneak under!)
-                if agl >= 90 then
-                  local uName = clean(u:getName())
-                  local d1 = "D;" .. side .. ";" .. uName .. ";1"
-                  local d0 = "D;" .. side .. ";" .. uName .. ";0"
-                  if not existing[d1] and not existing[d0] then
-                    D[#D + 1] = d1
-                    existing[d1] = true
+                if visible then
+                  -- Fast path: on Normandy/Channel/Marianas max terrain is <450m, so >900m MSL is guaranteed >=90m AGL
+                  -- without invoking a DCS land.getHeight() terrain raycast on every aircraft in big furballs!
+                  local agl = 500
+                  if pt then
+                    if pt.y > 900 then
+                      agl = pt.y
+                    else
+                      local groundY = (land and land.getHeight) and (land.getHeight({ x = pt.x, y = pt.z }) or 0) or 0
+                      agl = pt.y - groundY
+                    end
+                  end
+                  -- 1944 coastal radar floor: ~300 ft (90 m) AGL (planes on the deck can sneak under!)
+                  if agl >= 90 then
+                    local uName = clean(u:getName())
+                    local d1 = "D;" .. side .. ";" .. uName .. ";1"
+                    local d0 = "D;" .. side .. ";" .. uName .. ";0"
+                    if not existing[d1] and not existing[d0] then
+                      D[#D + 1] = d1
+                      existing[d1] = true
+                    end
                   end
                 end
               end
@@ -481,6 +523,12 @@ do
       wantSmoke = SMOKE.ORANGE
     end
     fireVeryFlareSalvo(af, FLARE.RED, wantSmoke and 3 or 2, wantSmoke)
+    if type(DCSCAMP) == "table" and DCSCAMP.token and not wcMaydayLogged[af.key] then
+      wcMaydayLogged[af.key] = now
+      local uTag = wcPlayerUnitName or DCSCAMP.player or "Player"
+      pcall(env.info, string.format("DCSCAMP|%s|MAYDAY|%.0f|%s|%s",
+        tostring(DCSCAMP.token), timer.getAbsTime(), tostring(uTag), tostring(af.name)))
+    end
   end
 
   local function inspectAtcMessage(text)
@@ -686,9 +734,9 @@ do
   -- and exports them to %TMP%\DcsAtc-WarbirdsCrystals.txt so DCS-ATC Warbirds
   -- automatically syncs Ch A = Takeoff, Ch B = Landing, Ch C = Fighter Control.
   local DEFAULT_CRYSTALS = {
-    ["P-51D"]            = { 105.0, 124.0, 122.0, 125.0 },
-    ["P-51D-30-NA"]      = { 105.0, 124.0, 122.0, 125.0 },
-    ["TF-51D"]           = { 105.0, 124.0, 122.0, 125.0 },
+    ["P-51D"]            = { 105.0, 124.0, 131.0, 139.0 },
+    ["P-51D-30-NA"]      = { 105.0, 124.0, 131.0, 139.0 },
+    ["TF-51D"]           = { 105.0, 124.0, 131.0, 139.0 },
     ["P-47D-30"]         = { 105.0, 124.0, 125.0, 126.0 },
     ["P-47D-30bl1"]      = { 105.0, 124.0, 125.0, 126.0 },
     ["P-47D-40"]         = { 105.0, 124.0, 125.0, 126.0 },
@@ -759,6 +807,57 @@ do
 
   local lastCrystalKey = ""
   local lastCrystalCheckAt = -100
+  local lastWingFreqMhz = nil
+
+  local function syncWingmenRadioFreq(freqMhz)
+    pcall(function()
+      if not isWwiiActive() or not freqMhz or freqMhz < 100 or freqMhz > 400 then return end
+      if lastWingFreqMhz and math.abs(lastWingFreqMhz - freqMhz) < 0.005 then return end
+      for _, side in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
+        for _, g in ipairs(coalition.getGroups(side, Group.Category.AIRPLANE) or {}) do
+          if g and g:isExist() then
+            local hasPlayer = false
+            local unitCount = 0
+            for _, u in ipairs(g:getUnits() or {}) do
+              if u and u:isExist() then
+                unitCount = unitCount + 1
+                if u:getPlayerName() and isWarbirdType(u:getTypeName()) then
+                  hasPlayer = true
+                end
+              end
+            end
+            if hasPlayer and unitCount > 1 then
+              local ctrl = g:getController()
+              if ctrl then
+                local modAm = (radio and radio.modulation and radio.modulation.AM) or 0
+                ctrl:setCommand({
+                  id = "SetFrequency",
+                  params = { frequency = freqMhz * 1000000, modulation = modAm }
+                })
+                lastWingFreqMhz = freqMhz
+                env.info(string.format("[DCS-ATC-WARBIRDS] Synced flight AI wingmen radio -> %.2f MHz", freqMhz))
+              end
+              return
+            end
+          end
+        end
+      end
+    end)
+  end
+
+  local function pollWingFreqSync()
+    pcall(function()
+      if not isWwiiActive() or not io or not lfs or not lfs.tempdir then return end
+      local wfPath = lfs.tempdir() .. "DcsAtc-WarbirdsWingFreq.txt"
+      local f = io.open(wfPath, "r")
+      if not f then return end
+      local raw = f:read("*a")
+      f:close()
+      pcall(os.remove, wfPath)
+      local mhz = tonumber(raw and raw:match("^%s*([%d%.]+)"))
+      if mhz then syncWingmenRadioFreq(mhz) end
+    end)
+  end
 
   local function syncPlayerCrystals()
     pcall(function()
@@ -785,11 +884,19 @@ do
       if not playerUnit then return end
 
       local uName = playerUnit:getName() or ""
+      wcPlayerUnitName = uName
       local uType = playerUnit:getTypeName() or ""
       local uId   = tostring(playerUnit:getID() or 0)
       local key   = uName .. "|" .. uType .. "|" .. uId
       if key == lastCrystalKey then return end
       lastCrystalKey = key
+
+      -- Plane switch / respawn (e.g. RAlt+J into a wingman): clear any prior Mayday pyro lock
+      activeMaydayAfKey = nil
+      activeMaydayAt = -1000
+      smokeDroppedAt = {}
+      emergencyActive = {}
+      lastWingFreqMhz = nil
 
       local mUnit, mGrp = findMissionUnitAndGroup(uName)
       local ch = { nil, nil, nil, nil }
@@ -808,16 +915,25 @@ do
       end
 
       -- Fallback to known DCS default SCR-522 crystals if mission omitted Radio table
-      local def = DEFAULT_CRYSTALS[uType] or { 105.0, 124.0, 122.0, 125.0 }
+      local def = DEFAULT_CRYSTALS[uType] or { 105.0, 124.0, 131.0, 139.0 }
       for i = 1, 4 do
         if not ch[i] then ch[i] = def[i] end
       end
 
-      -- Detect HOME (Takeoff) airfield from spawn position
+      -- Detect HOME (Takeoff) airfield from spawn position, flight plan takeoff WP, or Warclock home
       local pt = playerUnit:getPoint()
       local homeName = pt and findNearestAirfieldName(pt.x, pt.z, 12000) or ""
+      if homeName == "" and mGrp and mGrp.route and mGrp.route.points and mGrp.route.points[1] then
+        local wp1 = mGrp.route.points[1]
+        if wp1.airdromeId then
+          homeName = findAirbaseNameById(wp1.airdromeId)
+        end
+      end
+      if homeName == "" and type(DCSCAMP_ATC) == "table" and type(DCSCAMP_ATC.home) == "string" and DCSCAMP_ATC.home ~= "" then
+        homeName = DCSCAMP_ATC.home:gsub("^[AB]%-?%d+%s+", "")
+      end
 
-      -- Detect DEST (Landing) airfield from mission flight plan Land waypoint (zero spoilers)
+      -- Detect DEST (Landing) airfield from mission flight plan Land waypoint (fallback to Warclock alternate field)
       local destName = ""
       if mGrp and mGrp.route and mGrp.route.points then
         local pts = mGrp.route.points
@@ -832,6 +948,12 @@ do
             end
             break
           end
+        end
+      end
+      if (destName == "" or destName == homeName) and type(DCSCAMP_ATC) == "table" and type(DCSCAMP_ATC.alt) == "string" and DCSCAMP_ATC.alt ~= "" then
+        local cleanAlt = DCSCAMP_ATC.alt:gsub("^[AB]%-?%d+%s+", "")
+        if cleanAlt ~= "" and cleanAlt ~= homeName then
+          destName = cleanAlt
         end
       end
 
@@ -883,6 +1005,61 @@ do
         if af then
           local isEmg = emergencyActive[af.key] and (timer.getTime() - emergencyActive[af.key] < 600)
           fireVeryFlareSalvo(af, FLARE.GREEN, isEmg and 3 or 2, isEmg and SMOKE.GREEN or nil, customDelay, 1.5)
+        end
+        return
+      end
+
+      -- On-demand airfield homing flare (even when not inbound — helps spot the strip from far out)
+      if msg:find("^%[FLARE_HOMING%]") then
+        local af = findAirfieldByTextOrPlayer(msg)
+        if af then
+          fireVeryFlareSalvo(af, FLARE.YELLOW, 2, nil, 1.0, 1.5)
+        end
+        return
+      end
+
+      -- On-demand target-area marker flare: "[FLARE_POS:x|z|color]"
+      if msg:find("^%[FLARE_POS:") then
+        local xs, zs, cs = msg:match("^%[FLARE_POS:([%-0-9%.]+)%|([%-0-9%.]+)%|?(%d*)%]")
+        local tx, tz = tonumber(xs), tonumber(zs)
+        local col = tonumber(cs) or FLARE.YELLOW
+        if tx and tz then
+          -- Snap to nearest live hostile ground/ship unit within 1500m if one is moving nearby
+          local bestD2 = 1500 * 1500
+          local sx, sz = tx, tz
+          local mySide = (type(DCSCAMP_ATC) == "table" and tonumber(DCSCAMP_ATC.side)) or 2
+          local enemySide = 3 - mySide
+          for _, gCat in ipairs({ Group.Category.GROUND, Group.Category.SHIP }) do
+            for _, g in ipairs(coalition.getGroups(enemySide, gCat) or {}) do
+              if g and g:isExist() then
+                for _, u in ipairs(g:getUnits() or {}) do
+                  if u and u:isExist() and (u:getLife() or 0) > 1.0 then
+                    local pt = u:getPoint()
+                    if pt then
+                      local dx, dz = pt.x - tx, pt.z - tz
+                      local d2 = dx * dx + dz * dz
+                      if d2 < bestD2 then
+                        bestD2 = d2
+                        sx, sz = pt.x, pt.z
+                      end
+                    end
+                    break
+                  end
+                end
+              end
+            end
+          end
+
+          local now = timer.getTime()
+          local baseY = land.getHeight({ x = sx, y = sz })
+          for i = 0, 1 do
+            local shotPt = { x = sx + (i * 12), y = baseY + 10, z = sz + (i * 8) }
+            local az = (45 + i * 90) % 360
+            local delay = 0.5 + (i * 1.5)
+            timer.scheduleFunction(function()
+              pcall(trigger.action.signalFlare, shotPt, col, az)
+            end, nil, now + delay)
+          end
         end
         return
       end
@@ -967,8 +1144,8 @@ do
     pcall(function()
       if not isWwiiActive() or not io or not lfs or not lfs.tempdir then return end
       local now = timer.getTime()
-      -- Scan every 30s (ground columns move slowly; eliminates main-thread frame dips on dense Normandy missions!)
-      if (now - lastGroundSyncAt) < 30.0 then return end
+      -- Scan every 60s (ground columns move slowly; eliminates main-thread frame dips on dense Normandy missions!)
+      if lastGroundSyncAt > -50 and (now - lastGroundSyncAt) < 60.0 then return end
       lastGroundSyncAt = now
 
       local lines = {}
@@ -1006,7 +1183,7 @@ do
       end
 
       local payload = table.concat(lines, "\n")
-      if payload ~= lastGroundPayload or (now - lastGroundWriteAt) >= 20.0 then
+      if payload ~= lastGroundPayload then
         lastGroundPayload = payload
         lastGroundWriteAt = now
         local outPath = lfs.tempdir() .. "DcsAtc-WarbirdsGround.txt"
@@ -1020,6 +1197,186 @@ do
   end
 
   -- --------------------------------------------------------------------------
+  -- 11. Warclock 1944 Dynamic Campaign Context Bridge (Optional / Zero-Config)
+  -- --------------------------------------------------------------------------
+  local lastWarclockSyncAt = -100
+  local lastWarclockPayload = ""
+  local cleanedStaleWarclock = false
+
+  local function wcClean(s)
+    return tostring(s or ""):gsub("[\r\n]", " "):gsub("|", "/")
+  end
+
+  local function syncWarclockContext()
+    pcall(function()
+      if not io or not lfs or not lfs.tempdir then return end
+      local outPath = lfs.tempdir() .. "DcsAtc-Warclock.txt"
+      if type(DCSCAMP_ATC) ~= "table" then
+        if not cleanedStaleWarclock then
+          cleanedStaleWarclock = true
+          pcall(os.remove, outPath)
+        end
+        return
+      end
+
+      local now = timer.getTime()
+      if lastWarclockSyncAt > -50 and (now - lastWarclockSyncAt) < 15.0 then return end
+      lastWarclockSyncAt = now
+
+      local alive, total = 0, 0
+      for _, r in ipairs(DCSCAMP_ATC.radars or {}) do
+        total = total + 1
+        local rid = r.id
+        local isAlive = r.alive == true
+        if isAlive and rid then
+          if wcDeadRadars[rid] then
+            isAlive = false
+          else
+            local gname = "O" .. tostring(rid) .. " " .. tostring(r.name or "")
+            local g = Group.getByName(gname)
+            if g then
+              if not g:isExist() or (g:getSize() or 0) <= 0 then
+                wcDeadRadars[rid] = true
+                isAlive = false
+              end
+            end
+          end
+        end
+        if isAlive then alive = alive + 1 end
+      end
+      wcRadarsAlive = alive
+      wcRadarsTotal = (total > 0) and total or (tonumber(DCSCAMP_ATC.radarsTotal) or 0)
+      if total == 0 and DCSCAMP_ATC.radarsAlive ~= nil then
+        wcRadarsAlive = tonumber(DCSCAMP_ATC.radarsAlive) or 0
+      end
+
+      local cName, cX, cZ, cHdg, cFreq = "", 0, 0, 0, 127.5
+      if type(DCSCAMP_ATC.carrier) == "table" then
+        local c = DCSCAMP_ATC.carrier
+        cName = tostring(c.name or "")
+        cX = tonumber(c.x) or 0
+        cZ = tonumber(c.z) or 0
+        cHdg = tonumber(c.hdg) or 0
+        cFreq = tonumber(c.freq) or 127.5
+        if cName ~= "" then
+          local u = Unit.getByName(cName)
+          if u and u:isExist() then
+            local p = u:getPoint()
+            if p then cX, cZ = p.x, p.z end
+            local pos = u:getPosition()
+            if pos and pos.x then
+              cHdg = math.floor((math.deg(math.atan2(pos.x.z, pos.x.x)) + 360) % 360 + 0.5)
+            end
+          end
+        end
+      end
+
+      local tName, tX, tZ, tFlak = "", 0, 0, ""
+      if type(DCSCAMP_ATC.target) == "table" then
+        tName = tostring(DCSCAMP_ATC.target.name or "")
+        tX = tonumber(DCSCAMP_ATC.target.x) or 0
+        tZ = tonumber(DCSCAMP_ATC.target.z) or 0
+        tFlak = tostring(DCSCAMP_ATC.target.flakText or "")
+      end
+
+      local closedList, sideList = {}, {}
+      for _, af in ipairs(DCSCAMP_ATC.airfields or {}) do
+        local n = wcClean(af.name)
+        if n ~= "" then
+          if af.closed then closedList[#closedList + 1] = n end
+          if af.side then sideList[#sideList + 1] = n .. "=" .. tostring(af.side) end
+        end
+      end
+
+      local wcPayload = table.concat({
+        "ACTIVE=1",
+        "CAMPAIGN=" .. wcClean(DCSCAMP_ATC.campaign),
+        "THEATER=" .. wcClean(DCSCAMP_ATC.theater),
+        "SIDE=" .. tostring(tonumber(DCSCAMP_ATC.side) or 2),
+        "CALLSIGN=" .. wcClean(DCSCAMP_ATC.callsign),
+        "TASK=" .. wcClean(DCSCAMP_ATC.task),
+        "TOT=" .. wcClean(DCSCAMP_ATC.tot),
+        "HOME=" .. wcClean(DCSCAMP_ATC.home),
+        "HOME_CARRIER=" .. (DCSCAMP_ATC.homeCarrier and "1" or "0"),
+        "ALT=" .. wcClean(DCSCAMP_ATC.alt),
+        "TARGET_NAME=" .. wcClean(tName),
+        "TARGET_X=" .. string.format("%.1f", tX),
+        "TARGET_Z=" .. string.format("%.1f", tZ),
+        "FLAK=" .. wcClean(tFlak),
+        "RADARS_ALIVE=" .. tostring(wcRadarsAlive or 0),
+        "RADARS_TOTAL=" .. tostring(wcRadarsTotal or 0),
+        "CARRIER_NAME=" .. wcClean(cName),
+        "CARRIER_X=" .. string.format("%.1f", cX),
+        "CARRIER_Z=" .. string.format("%.1f", cZ),
+        "CARRIER_HDG=" .. string.format("%.0f", cHdg),
+        "CARRIER_FREQ=" .. string.format("%.2f", cFreq),
+        "NIGHT_LIGHTS=" .. (DCSCAMP_ATC.nightLights and "1" or "0"),
+        "CLOSED_AF=" .. table.concat(closedList, "|"),
+        "SIDE_AF=" .. table.concat(sideList, ";"),
+      }, "\n") .. "\n"
+
+      if wcPayload ~= lastWarclockPayload then
+        lastWarclockPayload = wcPayload
+        local f = io.open(outPath, "w")
+        if f then
+          f:write(wcPayload)
+          f:close()
+        end
+      end
+    end)
+  end
+
+  -- --------------------------------------------------------------------------
+  -- 12. On-Demand Ground Recon Target Smoke (Shared with Voice/Wheel Request)
+  -- --------------------------------------------------------------------------
+  local function pollTargetSmoke()
+    pcall(function()
+      if not isWwiiActive() or not io or not lfs or not lfs.tempdir then return end
+      local sPath = lfs.tempdir() .. "DcsAtc-WarbirdsSmoke.txt"
+      local f = io.open(sPath, "r")
+      if not f then return end
+      local raw = f:read("*a")
+      f:close()
+      pcall(os.remove, sPath)
+      if not raw or raw == "" then return end
+
+      local xs, zs, cs = raw:match("^%s*([%-0-9%.]+)%|([%-0-9%.]+)%|?(%d*)")
+      local tx, tz = tonumber(xs), tonumber(zs)
+      local col = tonumber(cs) or 3
+      if not tx or not tz then return end
+
+      -- Snap to nearest live hostile ground/ship unit within 1500m if one is moving nearby
+      local bestD2 = 1500 * 1500
+      local sx, sz = tx, tz
+      local mySide = (type(DCSCAMP_ATC) == "table" and tonumber(DCSCAMP_ATC.side)) or 2
+      local enemySide = 3 - mySide
+      for _, gCat in ipairs({ Group.Category.GROUND, Group.Category.SHIP }) do
+        for _, g in ipairs(coalition.getGroups(enemySide, gCat) or {}) do
+          if g and g:isExist() then
+            for _, u in ipairs(g:getUnits() or {}) do
+              if u and u:isExist() and (u:getLife() or 0) > 1.0 then
+                local pt = u:getPoint()
+                if pt then
+                  local dx, dz = pt.x - tx, pt.z - tz
+                  local d2 = dx * dx + dz * dz
+                  if d2 < bestD2 then
+                    bestD2 = d2
+                    sx, sz = pt.x, pt.z
+                  end
+                end
+                break
+              end
+            end
+          end
+        end
+      end
+
+      local px = sx + 15
+      pcall(trigger.action.smoke, { x = px, y = land.getHeight({ x = px, y = sz }), z = sz }, col)
+    end)
+  end
+
+  -- --------------------------------------------------------------------------
   -- Startup
   -- --------------------------------------------------------------------------
   timer.scheduleFunction(function()
@@ -1027,13 +1384,17 @@ do
       loadAirfields()
       hookOutText()
       setupDamageWatcher()
+      syncWarclockContext()
       syncPlayerCrystals()
       syncGroundIntel()
       timer.scheduleFunction(function(_, t)
         pollWarbirdsBanner()
+        pollWingFreqSync()
+        pollTargetSmoke()
         pollAtcLog()
         tickInboundCue()
         tickDamagedHoming()
+        syncWarclockContext()
         syncPlayerCrystals()
         syncGroundIntel()
         return t + 1.0

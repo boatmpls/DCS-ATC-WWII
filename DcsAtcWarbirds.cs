@@ -302,6 +302,9 @@ namespace DcsAtc
         private static bool _wheelIsWwii;
         private static bool _hooked;
         private static string _origAltimeterUnit;
+        private static bool? _origAirspaceWatch;
+        private static volatile bool _commsQuiet = false;
+        private static DateTime _lastPilotTowerReqUtc = DateTime.MinValue;
 
         public static void Install(Assembly targetAsm = null)
         {
@@ -380,15 +383,23 @@ namespace DcsAtc
             _txRoleProp     = _txType?.GetProperty("Role", allInst);
             _txPilotProp    = _txType?.GetProperty("Pilot", allInst);
 
+            // Fast zero-flash path for --settings: build Settings form, surgically remove ONLY
+            // the UPDATE section before Application.Run (0ms flash), and exit cleanly when closed.
+            if (targetAsm == null && HasCommandLineArg("--settings"))
+            {
+                if (TryRunWarbirdsSettings())
+                    Environment.Exit(0);
+            }
+
             // Lower DCS-ATC & child processes (Piper TTS, Whisper, FFmpeg) to BelowNormal CPU priority
             // so 1-2s TTS bursts NEVER starve DCS / VR rendering frames!
             try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
 
-            CleanupLegacyCustomWheelFiles();
-            InstallVoiceVocabulary();
-            BuildWwiiWheelTree();
-            InstallSayQueueInterceptor();
-            SyncWheelAndDelegates();
+            try { CleanupLegacyCustomWheelFiles(); } catch { }
+            try { InstallVoiceVocabulary(); } catch { }
+            try { BuildWwiiWheelTree(); } catch { }
+            try { InstallSayQueueInterceptor(); } catch { }
+            try { SyncWheelAndDelegates(); } catch { }
             StartBackgroundSync();
         }
 
@@ -580,6 +591,7 @@ namespace DcsAtc
                 mergedList.Add(MakeItem("Clear of Traffic", "WarbirdsAir: runway_clear"));
                 mergedList.Add(MakeItem("Inbound", "WarbirdsAir: inbound"));
                 mergedList.Add(MakeItem("Request Permission to Land", "WarbirdsAir: request_landing"));
+                mergedList.Add(MakeItem("Clear Comms (Quiet)", "WarbirdsAction: clear_comms"));
                 if (tSub != null) foreach (object x in tSub) mergedList.Add(x);
                 if (aSub != null) foreach (object x in aSub) mergedList.Add(x);
 
@@ -650,12 +662,24 @@ namespace DcsAtc
                         string xLbl = pLabel.GetValue(x) as string ?? "";
                         if (!inserted && string.Equals(xLbl, "Request Bandit Dope", StringComparison.OrdinalIgnoreCase))
                         {
+                            awList.Add(MakeItem("Request Vector Home", "WarbirdsGci: vector_home"));
                             awList.Add(MakeItem("Ground Target Report", "WarbirdsGci: ground_report"));
+                            awList.Add(MakeItem("Request Target Smoke", "WarbirdsGci: target_smoke"));
+                            awList.Add(MakeItem("Request Target Flare", "WarbirdsGci: target_flare"));
+                            awList.Add(MakeItem("Request Arrival Flare", "WarbirdsGci: arrival_flare"));
                             inserted = true;
                         }
                     }
                 }
-                if (!inserted) awList.Add(MakeItem("Ground Target Report", "WarbirdsGci: ground_report"));
+                if (!inserted)
+                {
+                    awList.Add(MakeItem("Request Vector Home", "WarbirdsGci: vector_home"));
+                    awList.Add(MakeItem("Ground Target Report", "WarbirdsGci: ground_report"));
+                    awList.Add(MakeItem("Request Target Smoke", "WarbirdsGci: target_smoke"));
+                    awList.Add(MakeItem("Request Target Flare", "WarbirdsGci: target_flare"));
+                    awList.Add(MakeItem("Request Arrival Flare", "WarbirdsGci: arrival_flare"));
+                }
+                awList.Add(MakeItem("Clear Comms (Quiet)", "WarbirdsGci: clear_comms"));
                 Array newAwSub = Array.CreateInstance(_itemType, awList.Count);
                 for (int k = 0; k < awList.Count; k++) newAwSub.SetValue(awList[k], k);
                 _wwiiWheelAll.SetValue(MakeItem("Fighter Control", null, newAwSub), awacsIdx);
@@ -716,6 +740,19 @@ namespace DcsAtc
                         if (pDbg != null && pDbg.CanWrite && pDbg.GetValue(cfg) is bool dbgOn && !dbgOn)
                             pDbg.SetValue(cfg, true);
                     }
+
+                    // Disable modern AirspaceWatch radar separation in WWII mode (eliminates wingman Traffic Alerts); restore for jets
+                    PropertyInfo pAirWatch = cfg.GetType().GetProperty("AirspaceWatch");
+                    if (pAirWatch != null && pAirWatch.CanWrite && pAirWatch.GetValue(cfg) is bool curAw)
+                    {
+                        if (_origAirspaceWatch == null) _origAirspaceWatch = curAw;
+                        if (wwii && curAw)
+                            pAirWatch.SetValue(cfg, false);
+                        else if (!wwii && _origAirspaceWatch != null && curAw != _origAirspaceWatch.Value)
+                            pAirWatch.SetValue(cfg, _origAirspaceWatch.Value);
+                    }
+
+                    if (!wwii) _commsQuiet = false;
                 }
 
                 // Wrap Wheel.FreqOf if not already wrapped
@@ -819,9 +856,11 @@ namespace DcsAtc
                 PollVoiceCrewAndWing(wwii);
                 SyncAudioFlag(wwii);
                 SyncKneeboardPages(wwii);
+                SyncWarclockContext(wwii);
                 SyncCrystals(wwii);
                 SyncArrivalMenu(wwii);
                 CheckShortFinalConfirmFlare(wwii);
+                PollImportantTowerChatter(wwii);
             }
             catch { }
         }
@@ -844,6 +883,117 @@ namespace DcsAtc
         private static readonly Dictionary<object, double> _origAfUhf = new();
         private static readonly HashSet<object> _conflictShiftedAfs = new();
         private static readonly string[] TowerRoles = { "Ground", "Tower", "Departure", "Approach" };
+
+        // Optional Warclock 1944 dynamic campaign bridge (populated only when DcsAtc-Warclock.txt is fresh)
+        private static DateTime _wcFileUtc = DateTime.MinValue;
+        private static DateTime _wcLastPollUtc = DateTime.MinValue;
+        private static bool _wcActive;
+        private static string _wcTask = "";
+        private static string _wcTargetName = "";
+        private static double _wcTargetX, _wcTargetZ;
+        private static string _wcFlak = "";
+        private static int _wcRadarsAlive, _wcRadarsTotal;
+        private static bool _wcHomeCarrier;
+        private static bool _wcNightLights;
+        private static string _wcCarrierName = "";
+        private static double _wcCarrierX, _wcCarrierZ, _wcCarrierHdg;
+        private static readonly HashSet<string> _wcClosedAirfields = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, int> _wcAirfieldSides = new(StringComparer.OrdinalIgnoreCase);
+
+        private static void ClearWarclockContext()
+        {
+            _wcActive = false;
+            _wcTask = "";
+            _wcTargetName = "";
+            _wcTargetX = _wcTargetZ = 0;
+            _wcFlak = "";
+            _wcRadarsAlive = _wcRadarsTotal = 0;
+            _wcHomeCarrier = false;
+            _wcNightLights = false;
+            _wcCarrierName = "";
+            _wcCarrierX = _wcCarrierZ = _wcCarrierHdg = 0;
+            _wcClosedAirfields.Clear();
+            _wcAirfieldSides.Clear();
+        }
+
+        private static void SyncWarclockContext(bool wwii)
+        {
+            try
+            {
+                if (!wwii)
+                {
+                    if (_wcActive) ClearWarclockContext();
+                    return;
+                }
+                DateTime now = DateTime.UtcNow;
+                if ((now - _wcLastPollUtc).TotalSeconds < 2.0) return;
+                _wcLastPollUtc = now;
+
+                string tmpRoot = Path.GetTempPath();
+                string[] candidates = new[]
+                {
+                    Path.Combine(tmpRoot, "DCS", "DcsAtc-Warclock.txt"),
+                    Path.Combine(tmpRoot, "DCS.openbeta", "DcsAtc-Warclock.txt"),
+                    Path.Combine(tmpRoot, "DcsAtc-Warclock.txt")
+                };
+                string path = null;
+                DateTime mtime = DateTime.MinValue;
+                foreach (string c in candidates)
+                {
+                    if (File.Exists(c))
+                    {
+                        DateTime t = File.GetLastWriteTimeUtc(c);
+                        if (t > mtime) { mtime = t; path = c; }
+                    }
+                }
+                if (path == null || mtime < _startupUtc.AddMinutes(-10))
+                {
+                    if (_wcActive) ClearWarclockContext();
+                    return;
+                }
+                if (mtime == _wcFileUtc && _wcActive) return;
+
+                _wcFileUtc = mtime;
+                ClearWarclockContext();
+                foreach (string raw in File.ReadAllLines(path))
+                {
+                    int eq = raw.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = raw.Substring(0, eq).Trim().ToUpperInvariant();
+                    string v = raw.Substring(eq + 1).Trim();
+                    switch (k)
+                    {
+                        case "ACTIVE": _wcActive = v == "1"; break;
+                        case "TASK": _wcTask = v; break;
+                        case "TARGET_NAME": _wcTargetName = v; break;
+                        case "TARGET_X": double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _wcTargetX); break;
+                        case "TARGET_Z": double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _wcTargetZ); break;
+                        case "FLAK": _wcFlak = v; break;
+                        case "RADARS_ALIVE": int.TryParse(v, out _wcRadarsAlive); break;
+                        case "RADARS_TOTAL": int.TryParse(v, out _wcRadarsTotal); break;
+                        case "HOME_CARRIER": _wcHomeCarrier = v == "1"; break;
+                        case "NIGHT_LIGHTS": _wcNightLights = v == "1"; break;
+                        case "CARRIER_NAME": _wcCarrierName = v; break;
+                        case "CARRIER_X": double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _wcCarrierX); break;
+                        case "CARRIER_Z": double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _wcCarrierZ); break;
+                        case "CARRIER_HDG": double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _wcCarrierHdg); break;
+                        case "CLOSED_AF":
+                            foreach (string n in v.Split('|', StringSplitOptions.RemoveEmptyEntries))
+                                _wcClosedAirfields.Add(n.Trim());
+                            break;
+                        case "SIDE_AF":
+                            foreach (string item in v.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                int sep = item.LastIndexOf('=');
+                                if (sep > 0 && int.TryParse(item.Substring(sep + 1), out int s))
+                                    _wcAirfieldSides[item.Substring(0, sep).Trim()] = s;
+                            }
+                            break;
+                    }
+                }
+            }
+            catch { }
+        }
 
         private static bool MatchesAnyCrystal(double f, double[] crystals)
         {
@@ -1044,11 +1194,25 @@ namespace DcsAtc
                     _crystalDestName = "";
                     _manualDestAf = null;
                     _departedCalled = false;
+                    _commsQuiet = false;
+                    _spokenTowerTrafficEvents.Clear();
+                    _proactiveTowerCount = 0;
+                    _clearCommsHintShown = false;
+                    _nightFlareAnnounced = false;
+                    _lastProactiveTowerUtc = DateTime.UtcNow.AddSeconds(-25);
+                    _mergedQuietUntilUtc = DateTime.MinValue;
                     _sameFreqHandedToDest = false;
                     _inboundCheckedAf = null;
                     _emergencyLockedAf = null;
                     _landingClearedAtUtc = DateTime.MinValue;
+                    _shortFinalFlareAf = null;
+                    _shortFinalFlareFired = false;
+                    _lastSyncedWingFreqMhz = 0;
                     _chA = _chB = _chC = _chD = 0;
+
+                    // Plane switch / respawn (e.g. RAlt+J into a wingman): clear any stale Mayday
+                    // emergency flag and previous Pinned airfield so old emergency/Ch B locks don't carry over!
+                    ClearPilotEmergencyState(GetActivePilot(), clearPin: true);
 
                     foreach (string raw in File.ReadAllLines(path))
                     {
@@ -1156,6 +1320,48 @@ namespace DcsAtc
                         catch { }
                     }
                 }
+
+                // Keep player's AI wingmen tuned to the player's active combat channel (Ch C or Ch D)
+                // so real DCS wingman responses ("Two, roger", "Three, unable", "Two, engaging") are heard natively!
+                SyncFlightWingmenFreqIfNeeded();
+            }
+            catch { }
+        }
+
+        private static double _lastSyncedWingFreqMhz = 0;
+
+        private static void WriteDcsWingFreq(double freqMhz)
+        {
+            try
+            {
+                if (freqMhz < 100.0 || freqMhz > 400.0) return;
+                if (Math.Abs(_lastSyncedWingFreqMhz - freqMhz) < 0.005) return;
+                _lastSyncedWingFreqMhz = freqMhz;
+                string payload = freqMhz.ToString("F3", CultureInfo.InvariantCulture) + "\n";
+                string tmpRoot = Path.GetTempPath();
+                string dcsTmp = Path.Combine(tmpRoot, "DCS");
+                if (Directory.Exists(dcsTmp))
+                    File.WriteAllText(Path.Combine(dcsTmp, "DcsAtc-WarbirdsWingFreq.txt"), payload);
+                string obTmp = Path.Combine(tmpRoot, "DCS.openbeta");
+                if (Directory.Exists(obTmp))
+                    File.WriteAllText(Path.Combine(obTmp, "DcsAtc-WarbirdsWingFreq.txt"), payload);
+            }
+            catch { }
+        }
+
+        private static void SyncFlightWingmenFreqIfNeeded()
+        {
+            try
+            {
+                object solo = GetActivePilot();
+                if (solo == null) return;
+                double[] active = GetPlayerActiveVhfFreqs(solo);
+                if (active.Length == 0) return;
+                double tuned = active[0];
+                bool onChC = _chC > 0 && Math.Abs(tuned - _chC) < 0.02;
+                bool onChD = _chD > 0 && Math.Abs(tuned - _chD) < 0.02;
+                if (onChC) WriteDcsWingFreq(_chC);
+                else if (onChD) WriteDcsWingFreq(_chD);
             }
             catch { }
         }
@@ -1172,14 +1378,61 @@ namespace DcsAtc
             if (af != null) _manualDestAf = af;
         }
 
+        private static void ClearPilotEmergencyState(object solo, bool clearPin)
+        {
+            if (solo == null) return;
+            try
+            {
+                BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                Type st = solo.GetType();
+                var towers = new List<object>();
+                object act = st.GetField("Active", bf)?.GetValue(solo);
+                object pin = st.GetField("Pinned", bf)?.GetValue(solo);
+                if (act != null) towers.Add(act);
+                if (pin != null) towers.Add(pin);
+                if (st.GetField("Towers", bf)?.GetValue(solo) is IDictionary twDict)
+                {
+                    foreach (object v in twDict.Values)
+                        if (v != null) towers.Add(v);
+                }
+                foreach (object tw in towers)
+                {
+                    Type tt = tw.GetType();
+                    FieldInfo fEmg = tt.GetField("<Emergency>k__BackingField", bf);
+                    if (fEmg != null && fEmg.FieldType == typeof(bool)) fEmg.SetValue(tw, false);
+                    FieldInfo fMay = tt.GetField("mayday", bf);
+                    if (fMay != null && fMay.FieldType == typeof(bool)) fMay.SetValue(tw, false);
+                }
+                if (clearPin)
+                {
+                    st.GetField("Pinned", bf)?.SetValue(solo, null);
+                    st.GetField("PinFreqs", bf)?.SetValue(solo, null);
+                }
+            }
+            catch { }
+        }
+
         private static object FindFieldByName(IList fields, string name)
         {
             if (fields == null || string.IsNullOrWhiteSpace(name) || _afNameField == null) return null;
+            string trimmed = name.Trim();
             foreach (object af in fields)
             {
                 if (af == null) continue;
                 string n = _afNameField.GetValue(af) as string ?? "";
-                if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) return af;
+                if (string.Equals(n, trimmed, StringComparison.OrdinalIgnoreCase)) return af;
+            }
+            // Strip Allied ALG / RAF strip codes (e.g. "A7 Azeville" -> "Azeville", "B-14 Amblie" -> "Amblie")
+            string stripped = Regex.Replace(trimmed, @"^[AB]\-?\d+\s+", "", RegexOptions.IgnoreCase).Trim();
+            if (!string.Equals(stripped, trimmed, StringComparison.OrdinalIgnoreCase) && stripped.Length > 0)
+            {
+                foreach (object af in fields)
+                {
+                    if (af == null) continue;
+                    string n = _afNameField.GetValue(af) as string ?? "";
+                    if (string.Equals(n, stripped, StringComparison.OrdinalIgnoreCase)) return af;
+                }
+                return FindBestAirfieldFuzzy(fields, stripped);
             }
             return null;
         }
@@ -1241,10 +1494,12 @@ namespace DcsAtc
             if (!_origAfVhf.ContainsKey(af))
                 _origAfVhf[af] = Convert.ToDouble(_afVhfField.GetValue(af));
 
-            double origVhf = _origAfVhf[af];
             if (crystalFreqs.Length > 0 && crystalFreqs[0] > 0)
                 _afVhfField.SetValue(af, crystalFreqs[0]);
 
+            // Give the bound airfield EXCLUSIVELY its SCR-522 crystal(s) so leftover stock VHF freqs
+            // (e.g. Biniville stock 118.0 vs Azeville Ch B 118.0) NEVER hijack another crystal!
+            // RestoreAirfieldOwn() restores all original frequencies when unbinding or flying jets.
             foreach (string role in TowerRoles)
             {
                 var list = new List<double>();
@@ -1253,17 +1508,8 @@ namespace DcsAtc
                     if (cf > 0 && !list.Exists(x => Math.Abs(x - cf) < 0.001))
                         list.Add(cf);
                 }
-                if (origVhf > 0 && !list.Exists(x => Math.Abs(x - origVhf) < 0.001))
-                    list.Add(origVhf);
-                if (_origAfOwn.TryGetValue(af, out var snap) && snap.TryGetValue(role, out var prev))
-                {
-                    foreach (double pf in prev)
-                    {
-                        if (pf > 0 && !list.Exists(x => Math.Abs(x - pf) < 0.001))
-                            list.Add(pf);
-                    }
-                }
-                own[role] = list.ToArray();
+                if (list.Count > 0)
+                    own[role] = list.ToArray();
             }
         }
 
@@ -1765,7 +2011,8 @@ namespace DcsAtc
             {
                 if (fromWheel) EnqueuePilotVoice("Ground", "Check radio crystals.");
                 string dSpoken = dName == "Not Set" ? "not set" : $"{NormalizeStationName(dName)} Tower";
-                EnqueueCrewVoice($"Radio crystals: Channel A {NormalizeStationName(hName)} Tower, Channel B {dSpoken}, Channel C Fighter Control, Channel D Flight.");
+                string hKind = (_wcActive && _wcHomeCarrier) ? "Pri-Fly" : "Tower";
+                EnqueueCrewVoice($"Radio crystals: Channel A {NormalizeStationName(hName)} {hKind}, Channel B {dSpoken}, Channel C Fighter Control, Channel D Flight.");
             }
         }
 
@@ -1835,28 +2082,38 @@ namespace DcsAtc
                 if (fields == null || fields.Count == 0 || _afXField == null || _afZField == null) return null;
                 if (!TryGetPlayerPos(out double px, out double pz)) return null;
 
-                object bestAf = null;
-                double bestDistM = double.MaxValue;
-                double bestDx = 0, bestDz = 0;
+                object bestOpenAf = null, bestAnyAf = null;
+                double bestOpenDistM = double.MaxValue, bestAnyDistM = double.MaxValue;
+                double bestOpenDx = 0, bestOpenDz = 0, bestAnyDx = 0, bestAnyDz = 0;
 
                 foreach (object af in fields)
                 {
                     if (af == null) continue;
+                    string afName = (_afNameField?.GetValue(af) as string ?? "").Trim();
                     int side = _afSideField != null ? Convert.ToInt32(_afSideField.GetValue(af)) : 0;
+                    if (_wcActive && afName.Length > 0 && _wcAirfieldSides.TryGetValue(afName, out int wcSide))
+                        side = wcSide;
                     if (side != 0 && _crystalSide != 0 && side != _crystalSide) continue;
                     double ax = Convert.ToDouble(_afXField.GetValue(af));
                     double az = Convert.ToDouble(_afZField.GetValue(af));
                     double dx = ax - px;
                     double dz = az - pz;
                     double dist = Math.Sqrt(dx * dx + dz * dz);
-                    if (dist < bestDistM)
+                    if (dist < bestAnyDistM)
                     {
-                        bestDistM = dist;
-                        bestAf = af;
-                        bestDx = dx;
-                        bestDz = dz;
+                        bestAnyDistM = dist; bestAnyAf = af; bestAnyDx = dx; bestAnyDz = dz;
+                    }
+                    bool closed = _wcActive && afName.Length > 0 && _wcClosedAirfields.Contains(afName);
+                    if (!closed && dist < bestOpenDistM)
+                    {
+                        bestOpenDistM = dist; bestOpenAf = af; bestOpenDx = dx; bestOpenDz = dz;
                     }
                 }
+
+                object bestAf = bestOpenAf ?? bestAnyAf;
+                double bestDistM = bestOpenAf != null ? bestOpenDistM : bestAnyDistM;
+                double bestDx = bestOpenAf != null ? bestOpenDx : bestAnyDx;
+                double bestDz = bestOpenAf != null ? bestOpenDz : bestAnyDz;
 
                 if (bestAf != null)
                 {
@@ -1916,6 +2173,15 @@ namespace DcsAtc
             catch { }
         }
 
+        private static bool IsPlayerOnChannelA(object solo)
+        {
+            if (_chA <= 0) return false;
+            double[] freqs = GetPlayerActiveVhfFreqs(solo);
+            foreach (double f in freqs)
+                if (Math.Abs(f - _chA) < 0.02) return true;
+            return false;
+        }
+
         private static bool IsPlayerOnChannelB(object solo)
         {
             if (_chB <= 0) return false;
@@ -1972,9 +2238,21 @@ namespace DcsAtc
                 {
                     int roundedNm = Math.Max(1, (int)Math.Round(distNm));
                     bool onB = IsPlayerOnChannelB(solo);
+                    string carrierHint = "";
+                    if (_wcActive && !string.IsNullOrWhiteSpace(_wcCarrierName) && TryGetPlayerPos(out double cpx, out double cpz))
+                    {
+                        double cdx = _wcCarrierX - cpx, cdz = _wcCarrierZ - cpz;
+                        double carNm = Math.Sqrt(cdx * cdx + cdz * cdz) / 1852.0;
+                        if (carNm < distNm && carNm < 80.0)
+                        {
+                            int carHdg = (int)Math.Round((Math.Atan2(cdz, cdx) * 180.0 / Math.PI + 360.0) % 360.0);
+                            if (carHdg == 0) carHdg = 360;
+                            carrierHint = $" {_wcCarrierName} is {Math.Max(1, (int)Math.Round(carNm))} miles heading {SpellHeading3(carHdg)},";
+                        }
+                    }
                     string cue = onB
-                        ? $"Mayday copied. Channel B locked to nearest field, {afName}, {roundedNm} miles, heading {SpellHeading3(hdg)}, orange smoke deployed. Call {afName} Tower."
-                        : $"Mayday copied. Channel B locked to nearest field, {afName}, {roundedNm} miles, heading {SpellHeading3(hdg)}, orange smoke deployed. Switch to Channel B.";
+                        ? $"Mayday copied.{carrierHint} Channel B locked to nearest open field, {afName}, {roundedNm} miles, heading {SpellHeading3(hdg)}, orange smoke deployed. Call {afName} Tower."
+                        : $"Mayday copied.{carrierHint} Channel B locked to nearest open field, {afName}, {roundedNm} miles, heading {SpellHeading3(hdg)}, orange smoke deployed. Switch to Channel B.";
                     EnqueueCrewVoice(cue, highPriority: true);
                 }
 
@@ -2015,7 +2293,10 @@ namespace DcsAtc
             {
                 string spokenAf = NormalizeStationName(realName);
                 if (fromWheel) EnqueuePilotVoice("Ground", $"Set Channel B to {spokenAf}.");
-                EnqueueCrewVoice($"Channel B crystal set to {spokenAf} Tower.");
+                string rwyWarn = (_wcActive && _wcClosedAirfields.Contains(realName))
+                    ? $" Caution, {spokenAf} runway is cratered from bombing."
+                    : "";
+                EnqueueCrewVoice($"Channel B crystal set to {spokenAf} Tower.{rwyWarn}");
             }
             return true;
         }
@@ -2068,31 +2349,799 @@ namespace DcsAtc
         }
 
         private static PropertyInfo _winFormsOpenFormsProp;
+        private static PropertyInfo _wpfAppCurrentProp;
+        private static MethodInfo _wpfLogicalChildrenMethod;
+        private static Type _wpfVisibilityType;
         private static DateTime _lastWheelWrapCheckUtc = DateTime.MinValue;
         private static bool _wheelWrappedOnce = false;
 
-        private static void WrapWheelSend()
+        private static string ReadWpfText(object obj)
         {
-            if (_whSendField == null) return;
-            // Once the Wheel form is wrapped, only re-check every 5 seconds (zero 500ms AppDomain scans!)
-            if (_wheelWrappedOnce && (DateTime.UtcNow - _lastWheelWrapCheckUtc).TotalSeconds < 5.0) return;
-            _lastWheelWrapCheckUtc = DateTime.UtcNow;
+            if (obj == null) return "";
+            if (obj is string s) return s;
+            Type t = obj.GetType();
+            object v = t.GetProperty("Text")?.GetValue(obj)
+                    ?? t.GetProperty("Content")?.GetValue(obj)
+                    ?? t.GetProperty("Header")?.GetValue(obj);
+            if (v is string vs) return vs;
+            if (v != null && v != obj) return ReadWpfText(v);
+            return "";
+        }
+
+        private static bool SetWpfCollapsed(object obj)
+        {
+            if (obj == null || _wpfVisibilityType == null) return false;
             try
             {
-                if (_winFormsOpenFormsProp == null)
+                PropertyInfo pVis = obj.GetType().GetProperty("Visibility");
+                if (pVis != null && pVis.CanWrite)
+                {
+                    object collapsed = Enum.Parse(_wpfVisibilityType, "Collapsed");
+                    object cur = pVis.GetValue(obj);
+                    if (!Equals(cur, collapsed))
+                        pVis.SetValue(obj, collapsed);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool HideWpfUpdateSection(object node, object parent = null)
+        {
+            if (node == null || _wpfLogicalChildrenMethod == null) return false;
+            try
+            {
+                Type nt = node.GetType();
+                string typeName = nt.Name;
+
+                // 1. Direct GroupBox / Expander / Card titled "Update" / "Updates" / "Aktualisierung"
+                if (typeName == "GroupBox" || typeName == "Expander")
+                {
+                    string hdr = ReadWpfText(nt.GetProperty("Header")?.GetValue(node)).Trim();
+                    if (Regex.IsMatch(hdr, @"^(updates?|aktualisier\w*)$", RegexOptions.IgnoreCase))
+                    {
+                        SetWpfCollapsed(node);
+                        return true;
+                    }
+                }
+
+                // 2. Collect logical children to inspect section containers (Border / StackPanel / Grid)
+                var kids = new List<object>();
+                if (_wpfLogicalChildrenMethod.Invoke(null, new object[] { node }) is IEnumerable rawKids)
+                {
+                    foreach (object k in rawKids)
+                        if (k != null) kids.Add(k);
+                }
+
+                // If a Border / StackPanel / Grid directly holds an "Update" heading + update controls, collapse the whole box!
+                if (typeName == "Border" || typeName == "StackPanel" || typeName == "Grid" || typeName == "WrapPanel")
+                {
+                    bool hasUpdateHeading = false;
+                    foreach (object k in kids)
+                    {
+                        string kn = k.GetType().Name;
+                        if (kn == "TextBlock" || kn == "Label")
+                        {
+                            string kt = ReadWpfText(k).Trim();
+                            if (Regex.IsMatch(kt, @"^(updates?|aktualisier\w*)$", RegexOptions.IgnoreCase))
+                            {
+                                hasUpdateHeading = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (hasUpdateHeading)
+                    {
+                        // If wrapped inside a styled card Border, collapse that outer card too
+                        if (parent != null && parent.GetType().Name == "Border")
+                            SetWpfCollapsed(parent);
+                        else
+                            SetWpfCollapsed(node);
+                        return true;
+                    }
+                }
+
+                // 3. Fallback: hide any direct "Check for updates" button or "Look for a new version at start" checkbox
+                if (typeName == "Button" || typeName == "CheckBox")
+                {
+                    string txt = ReadWpfText(node).Trim();
+                    if (Regex.IsMatch(txt, @"check\s+for\s+updates?|update\s+now|look\s+for\s+(?:a\s+)?new\s+version|new\s+version\s+at\s+start|aktualisier|nach\s+updates?", RegexOptions.IgnoreCase))
+                    {
+                        SetWpfCollapsed(node);
+                        return true;
+                    }
+                }
+
+                foreach (object k in kids)
+                    HideWpfUpdateSection(k, node);
+            }
+            catch { }
+            return false;
+        }
+
+        private static void PatchWpfSettingsWindows()
+        {
+            try
+            {
+                if (_wpfAppCurrentProp == null)
                 {
                     foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
                     {
-                        if (!string.Equals(a.GetName().Name, "System.Windows.Forms", StringComparison.OrdinalIgnoreCase)) continue;
-                        _winFormsOpenFormsProp = a.GetType("System.Windows.Forms.Application")?.GetProperty("OpenForms");
-                        break;
+                        string an = a.GetName().Name ?? "";
+                        if (string.Equals(an, "PresentationFramework", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _wpfAppCurrentProp = a.GetType("System.Windows.Application")?.GetProperty("Current");
+                            Type lth = a.GetType("System.Windows.LogicalTreeHelper");
+                            if (lth != null)
+                            {
+                                foreach (MethodInfo mi in lth.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                                {
+                                    if (mi.Name == "GetChildren" && mi.GetParameters().Length == 1 &&
+                                        mi.GetParameters()[0].ParameterType.Name == "DependencyObject")
+                                    {
+                                        _wpfLogicalChildrenMethod = mi;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        else if (string.Equals(an, "PresentationCore", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _wpfVisibilityType = a.GetType("System.Windows.Visibility");
+                        }
                     }
                 }
-                IEnumerable forms = _winFormsOpenFormsProp?.GetValue(null) as IEnumerable;
-                if (forms == null) return;
-                foreach (object f in forms)
+                object curApp = _wpfAppCurrentProp?.GetValue(null);
+                if (curApp == null || _wpfLogicalChildrenMethod == null || _wpfVisibilityType == null) return;
+
+                object disp = curApp.GetType().GetProperty("Dispatcher")?.GetValue(curApp);
+                MethodInfo beginInv = disp?.GetType().GetMethod("BeginInvoke", new Type[] { typeof(Delegate), typeof(object[]) });
+                MethodInfo beginInv1 = beginInv == null ? disp?.GetType().GetMethod("BeginInvoke", new Type[] { typeof(Action) }) : null;
+                Action act = () =>
                 {
-                    if (f != null && f.GetType() == _whType)
+                    try
+                    {
+                        if (curApp.GetType().GetProperty("Windows")?.GetValue(curApp) is IEnumerable wins)
+                        {
+                            foreach (object w in wins)
+                                HideWpfUpdateSection(w, null);
+                        }
+                    }
+                    catch { }
+                };
+                if (beginInv != null)
+                    beginInv.Invoke(disp, new object[] { act, Array.Empty<object>() });
+                else if (beginInv1 != null)
+                    beginInv1.Invoke(disp, new object[] { act });
+            }
+            catch { }
+        }
+
+        private static Type _wfCtrlType;
+        private static PropertyInfo _wfCtrlControlsProp;
+        private static PropertyInfo _wfCtrlTextProp;
+        private static PropertyInfo _wfCtrlVisibleProp;
+        private static PropertyInfo _wfCtrlEnabledProp;
+
+        private static readonly Regex UpdateControlTextRx = new(
+            @"check\s+for\s+updates?|update\s+now|look\s+for\s+(?:a\s+)?new\s+version|new\s+version\s+at\s+start|nach\s+updates?|beim\s+start\s+nach\s+einer\s+neuen\s+version",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex UpdateHeaderTextRx = new(
+            @"^(updates?|aktualisier\w*)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static bool HasCommandLineArg(string flag)
+        {
+            try
+            {
+                string[] args = Environment.GetCommandLineArgs();
+                for (int i = 1; i < args.Length; i++)
+                    if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                        return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static void EnsureWinFormsMetadata(object sampleCtrl = null)
+        {
+            if (_wfCtrlType != null && _wfCtrlControlsProp != null) return;
+            Type ctrlType = null;
+            if (sampleCtrl != null)
+            {
+                Type t = sampleCtrl.GetType();
+                while (t != null)
+                {
+                    if (string.Equals(t.FullName, "System.Windows.Forms.Control", StringComparison.Ordinal))
+                    {
+                        ctrlType = t;
+                        break;
+                    }
+                    t = t.BaseType;
+                }
+            }
+            if (ctrlType == null)
+            {
+                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (!string.Equals(a.GetName().Name, "System.Windows.Forms", StringComparison.OrdinalIgnoreCase)) continue;
+                    _winFormsOpenFormsProp ??= a.GetType("System.Windows.Forms.Application")?.GetProperty("OpenForms");
+                    ctrlType = a.GetType("System.Windows.Forms.Control");
+                    break;
+                }
+            }
+            if (ctrlType != null)
+            {
+                _wfCtrlType = ctrlType;
+                BindingFlags bf = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+                _wfCtrlControlsProp = ctrlType.GetProperty("Controls", bf) ?? ctrlType.GetProperty("Controls");
+                _wfCtrlTextProp     = ctrlType.GetProperty("Text", bf)     ?? ctrlType.GetProperty("Text");
+                _wfCtrlVisibleProp  = ctrlType.GetProperty("Visible", bf)  ?? ctrlType.GetProperty("Visible");
+                _wfCtrlEnabledProp  = ctrlType.GetProperty("Enabled", bf)  ?? ctrlType.GetProperty("Enabled");
+            }
+        }
+
+        private static bool HasDirectUpdateControl(object container)
+        {
+            if (container == null || _wfCtrlTextProp == null || _wfCtrlControlsProp == null) return false;
+            try
+            {
+                if (_wfCtrlControlsProp.GetValue(container) is IEnumerable kids)
+                {
+                    foreach (object k in kids)
+                    {
+                        if (k == null) continue;
+                        string txt = (_wfCtrlTextProp.GetValue(k) as string ?? "").Trim();
+                        if (UpdateControlTextRx.IsMatch(txt)) return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static void UncheckCheckBoxesRecursive(object ctrl)
+        {
+            if (ctrl == null || _wfCtrlControlsProp == null) return;
+            try
+            {
+                PropertyInfo chkProp = ctrl.GetType().GetProperty("Checked", BindingFlags.Public | BindingFlags.Instance);
+                if (chkProp != null && chkProp.CanWrite && chkProp.PropertyType == typeof(bool))
+                    chkProp.SetValue(ctrl, false);
+
+                if (_wfCtrlControlsProp.GetValue(ctrl) is IEnumerable kids)
+                {
+                    foreach (object k in kids)
+                        UncheckCheckBoxesRecursive(k);
+                }
+            }
+            catch { }
+        }
+
+        private static void BrandWarbirdsSettingsForm(object form)
+        {
+            if (form == null || _wfCtrlTextProp == null) return;
+            try
+            {
+                string curTitle = _wfCtrlTextProp.GetValue(form) as string ?? "";
+                if (curTitle.IndexOf("DCS-ATC", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    curTitle.IndexOf("Warbirds", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    _wfCtrlTextProp.SetValue(form, curTitle.Replace("DCS-ATC", "DCS-ATC Warbirds"));
+                }
+
+                string icoPath = Path.Combine(AppContext.BaseDirectory, "warbirds.ico");
+                if (File.Exists(icoPath))
+                {
+                    PropertyInfo iconProp = form.GetType().GetProperty("Icon", BindingFlags.Public | BindingFlags.Instance);
+                    if (iconProp != null && iconProp.CanWrite)
+                    {
+                        object iconObj = Activator.CreateInstance(iconProp.PropertyType, new object[] { icoPath });
+                        if (iconObj != null) iconProp.SetValue(form, iconObj);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static readonly HashSet<int> _customizedSettingsForms = new();
+
+        private static readonly Regex WwiiRemoveSectionHeaderRx = new(
+            @"^(updates?|aktualisier\w*|voice\s+per\s+station\s*\*?|stimme\s+pro\s+station\s*\*?)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex WwiiForceOffRowRx = new(
+            @"check\s+for\s+updates?|update\s+now|look\s+for\s+(?:a\s+)?new\s+version|new\s+version\s+at\s+start|nach\s+updates?|beim\s+start\s+nach\s+einer\s+neuen\s+version|" +
+            @"your\s+ai\s+wingmen\s+transmit|eigene\s+ki-?flügelmänner|" +
+            @"atis\s+broadcast|atis-?sendung|" +
+            @"random\s+notams|zufällige\s+notams|" +
+            @"watch\s+airspace|luftraum\s+überwachen|" +
+            @"awacs\s+picture\s+as\s+bullseye|awacs-?lage\s+als\s+bullseye|" +
+            @"check\s+transponder|transponder\s+prüfen",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex WwiiRemoveRowKeepValRx = new(
+            @"^altimeter\s+setting|^höhenmesser|" +
+            @"tanker\s+guides\s+you|tanker\s+führt\s+dich",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static void RemoveControlSafe(object parent, object child)
+        {
+            if (parent == null || child == null || _wfCtrlType == null || _wfCtrlControlsProp == null) return;
+            try
+            {
+                _wfCtrlVisibleProp?.SetValue(child, false);
+                _wfCtrlEnabledProp?.SetValue(child, false);
+                object rawCol = _wfCtrlControlsProp.GetValue(parent);
+                MethodInfo rem = rawCol?.GetType().GetMethod("Remove", new Type[] { _wfCtrlType });
+                rem?.Invoke(rawCol, new object[] { child });
+            }
+            catch { }
+        }
+
+        private static void SetCheckBoxesRecursive(object ctrl, bool state)
+        {
+            if (ctrl == null || _wfCtrlControlsProp == null) return;
+            try
+            {
+                PropertyInfo chkProp = ctrl.GetType().GetProperty("Checked", BindingFlags.Public | BindingFlags.Instance);
+                if (chkProp != null && chkProp.CanWrite && chkProp.PropertyType == typeof(bool))
+                    chkProp.SetValue(ctrl, state);
+
+                if (_wfCtrlControlsProp.GetValue(ctrl) is IEnumerable kids)
+                {
+                    foreach (object k in kids)
+                        SetCheckBoxesRecursive(k, state);
+                }
+            }
+            catch { }
+        }
+
+        private static void CompactAndFilterTable(object tbl)
+        {
+            if (tbl == null || _wfCtrlType == null || _wfCtrlTextProp == null || _wfCtrlControlsProp == null) return;
+            if (!string.Equals(tbl.GetType().Name, "TableLayoutPanel", StringComparison.Ordinal)) return;
+            try
+            {
+                MethodInfo getPos  = tbl.GetType().GetMethod("GetPositionFromControl", new Type[] { _wfCtrlType });
+                MethodInfo setRow  = tbl.GetType().GetMethod("SetRow", new Type[] { _wfCtrlType, typeof(int) });
+                MethodInfo setCol  = tbl.GetType().GetMethod("SetColumn", new Type[] { _wfCtrlType, typeof(int) });
+                MethodInfo getSpan = tbl.GetType().GetMethod("GetColumnSpan", new Type[] { _wfCtrlType });
+                if (getPos == null || setRow == null || setCol == null) return;
+
+                // Ensure layout engine has assigned cell positions for auto-placed controls
+                tbl.GetType().GetMethod("PerformLayout", Type.EmptyTypes)?.Invoke(tbl, null);
+
+                var byRow = new SortedDictionary<int, List<(object ctrl, int col)>>();
+                int fallbackRow = 0;
+                int fallbackCol = 0;
+                if (_wfCtrlControlsProp.GetValue(tbl) is IEnumerable kids)
+                {
+                    foreach (object k in kids)
+                    {
+                        if (k == null) continue;
+                        object pos = getPos.Invoke(tbl, new object[] { k });
+                        int r = pos != null ? Convert.ToInt32(pos.GetType().GetProperty("Row")?.GetValue(pos) ?? -1) : -1;
+                        int c = pos != null ? Convert.ToInt32(pos.GetType().GetProperty("Column")?.GetValue(pos) ?? -1) : -1;
+                        if (r < 0 || c < 0)
+                        {
+                            int span = getSpan != null ? Convert.ToInt32(getSpan.Invoke(tbl, new object[] { k })) : 1;
+                            if (span >= 2 && fallbackCol > 0) { fallbackRow++; fallbackCol = 0; }
+                            r = fallbackRow;
+                            c = fallbackCol;
+                            fallbackCol += Math.Max(1, span);
+                            if (fallbackCol >= 2) { fallbackRow++; fallbackCol = 0; }
+                        }
+                        if (!byRow.TryGetValue(r, out var list))
+                        {
+                            list = new List<(object, int)>();
+                            byRow[r] = list;
+                        }
+                        list.Add((k, c));
+                    }
+                }
+
+                bool removedAny = false;
+                var keptRows = new List<List<(object ctrl, int col)>>();
+                foreach (var kv in byRow)
+                {
+                    bool removeRow = false;
+                    bool forceOff = false;
+                    foreach (var item in kv.Value)
+                    {
+                        string txt = (_wfCtrlTextProp.GetValue(item.ctrl) as string ?? "").Trim();
+                        if (WwiiForceOffRowRx.IsMatch(txt))
+                        {
+                            removeRow = true;
+                            forceOff = true;
+                            break;
+                        }
+                        if (WwiiRemoveRowKeepValRx.IsMatch(txt))
+                        {
+                            removeRow = true;
+                            break;
+                        }
+                    }
+
+                    if (removeRow)
+                    {
+                        removedAny = true;
+                        foreach (var item in kv.Value)
+                        {
+                            if (forceOff) SetCheckBoxesRecursive(item.ctrl, false);
+                            RemoveControlSafe(tbl, item.ctrl);
+                        }
+                    }
+                    else
+                    {
+                        keptRows.Add(kv.Value);
+                    }
+                }
+
+                if (removedAny)
+                {
+                    for (int newR = 0; newR < keptRows.Count; newR++)
+                    {
+                        foreach (var item in keptRows[newR])
+                        {
+                            setRow.Invoke(tbl, new object[] { item.ctrl, newR });
+                            setCol.Invoke(tbl, new object[] { item.ctrl, item.col });
+                        }
+                    }
+                    PropertyInfo rcProp = tbl.GetType().GetProperty("RowCount", BindingFlags.Public | BindingFlags.Instance);
+                    if (rcProp != null && rcProp.CanWrite)
+                        rcProp.SetValue(tbl, keptRows.Count);
+                    tbl.GetType().GetMethod("PerformLayout", Type.EmptyTypes)?.Invoke(tbl, null);
+                }
+            }
+            catch { }
+        }
+
+        private static void CustomizeModulesTable(object tbl)
+        {
+            if (tbl == null || _wfCtrlType == null || _wfCtrlTextProp == null || _wfCtrlControlsProp == null) return;
+            if (!string.Equals(tbl.GetType().Name, "TableLayoutPanel", StringComparison.Ordinal)) return;
+            try
+            {
+                MethodInfo setRow = tbl.GetType().GetMethod("SetRow", new Type[] { _wfCtrlType, typeof(int) });
+                MethodInfo setCol = tbl.GetType().GetMethod("SetColumn", new Type[] { _wfCtrlType, typeof(int) });
+                if (setRow == null || setCol == null) return;
+
+                var allKids = new List<object>();
+                if (_wfCtrlControlsProp.GetValue(tbl) is IEnumerable kids)
+                {
+                    foreach (object k in kids)
+                        if (k != null) allKids.Add(k);
+                }
+
+                object masterChk = null;
+                object aiRadioChk = null;
+                object carrierChk = null;
+                object footerLbl = null;
+
+                foreach (object c in allKids)
+                {
+                    string txt = (_wfCtrlTextProp.GetValue(c) as string ?? "").Trim();
+                    string typeName = c.GetType().Name;
+
+                    if (Regex.IsMatch(txt, @"^DCS-ATC\s+(active|aktiv)", RegexOptions.IgnoreCase))
+                    {
+                        masterChk = c;
+                    }
+                    else if (Regex.IsMatch(txt, @"^(AI\s+radio|KI-?Funk)$", RegexOptions.IgnoreCase))
+                    {
+                        aiRadioChk = c;
+                    }
+                    else if (Regex.IsMatch(txt, @"^(Carrier|Träger)$", RegexOptions.IgnoreCase))
+                    {
+                        carrierChk = c;
+                    }
+                    else if (string.Equals(typeName, "Label", StringComparison.Ordinal) && txt.Length > 20)
+                    {
+                        footerLbl = c;
+                    }
+                    else
+                    {
+                        // Core Warbirds modules stay locked ON so nobody can accidentally disable Tower / Fighter Control / Crew Chief
+                        if (Regex.IsMatch(txt, @"^(Air\s+traffic\s+control|Flugsicherung|AWACS|Ground\s+crew|Boden\w*)$", RegexOptions.IgnoreCase))
+                            SetCheckBoxesRecursive(c, true);
+
+                        RemoveControlSafe(tbl, c);
+                    }
+                }
+
+                int nextRow = 0;
+                if (masterChk != null)
+                {
+                    setRow.Invoke(tbl, new object[] { masterChk, nextRow });
+                    setCol.Invoke(tbl, new object[] { masterChk, 0 });
+                    nextRow++;
+                }
+                if (aiRadioChk != null || carrierChk != null)
+                {
+                    int col = 0;
+                    if (aiRadioChk != null)
+                    {
+                        setRow.Invoke(tbl, new object[] { aiRadioChk, nextRow });
+                        setCol.Invoke(tbl, new object[] { aiRadioChk, col++ });
+                    }
+                    if (carrierChk != null)
+                    {
+                        setRow.Invoke(tbl, new object[] { carrierChk, nextRow });
+                        setCol.Invoke(tbl, new object[] { carrierChk, col });
+                    }
+                    nextRow++;
+                }
+                if (footerLbl != null)
+                {
+                    setRow.Invoke(tbl, new object[] { footerLbl, nextRow });
+                    setCol.Invoke(tbl, new object[] { footerLbl, 0 });
+                    nextRow++;
+                }
+
+                PropertyInfo rcProp = tbl.GetType().GetProperty("RowCount", BindingFlags.Public | BindingFlags.Instance);
+                if (rcProp != null && rcProp.CanWrite)
+                    rcProp.SetValue(tbl, nextRow);
+                tbl.GetType().GetMethod("PerformLayout", Type.EmptyTypes)?.Invoke(tbl, null);
+            }
+            catch { }
+        }
+
+        private static void RelabelFighterControlControls(object ctrl)
+        {
+            if (ctrl == null || _wfCtrlTextProp == null || _wfCtrlControlsProp == null) return;
+            try
+            {
+                string txt = (_wfCtrlTextProp.GetValue(ctrl) as string ?? "").Trim();
+                if (string.Equals(txt, "AWACS", StringComparison.OrdinalIgnoreCase))
+                    _wfCtrlTextProp.SetValue(ctrl, "Fighter Control");
+                else if (Regex.IsMatch(txt, @"^AWACS\s+calls\s+new\s+groups\s+within$", RegexOptions.IgnoreCase))
+                    _wfCtrlTextProp.SetValue(ctrl, "Fighter Control calls bogeys within");
+                else if (Regex.IsMatch(txt, @"^AWACS\s+meldet\s+neue\s+Gruppen\s+innerhalb$", RegexOptions.IgnoreCase))
+                    _wfCtrlTextProp.SetValue(ctrl, "Fighter Control meldet Ziele innerhalb");
+                else if (Regex.IsMatch(txt, @"AI\s+fighters\s+fly\s+the\s+AWACS\s+assignment", RegexOptions.IgnoreCase))
+                    _wfCtrlTextProp.SetValue(ctrl, "AI fighters fly Fighter Control intercepts (off: radio only)");
+                else if (Regex.IsMatch(txt, @"KI-?Jäger\s+fliegen\s+den\s+AWACS-?Auftrag", RegexOptions.IgnoreCase))
+                    _wfCtrlTextProp.SetValue(ctrl, "KI-Jäger fliegen Fighter-Control-Abfangeinsätze (aus: nur Funk)");
+
+                if (_wfCtrlControlsProp.GetValue(ctrl) is IEnumerable kids)
+                {
+                    foreach (object k in kids)
+                        RelabelFighterControlControls(k);
+                }
+            }
+            catch { }
+        }
+
+        private static void StripSettingsUpdateSection(object container)
+        {
+            if (container == null || _wfCtrlType == null || _wfCtrlTextProp == null || _wfCtrlControlsProp == null) return;
+            try
+            {
+                int key = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(container);
+                if (_customizedSettingsForms.Contains(key)) return;
+                _customizedSettingsForms.Add(key);
+
+                // Walk top-level panels of Settings Form:
+                //   - Sidebar FlowLayoutPanel: remove "Frequencies" tab button, rename "AWACS" -> "Fighter Control"
+                //   - Pages Panel: clean each FlowLayoutPanel page surgically
+                if (_wfCtrlControlsProp.GetValue(container) is not IEnumerable topKids) return;
+                foreach (object topChild in topKids)
+                {
+                    if (topChild == null) continue;
+                    string topType = topChild.GetType().Name;
+
+                    // Sidebar (FlowLayoutPanel docked Left containing Tab buttons)
+                    if (string.Equals(topType, "FlowLayoutPanel", StringComparison.Ordinal))
+                    {
+                        var navItems = new List<object>();
+                        if (_wfCtrlControlsProp.GetValue(topChild) is IEnumerable rawNav)
+                            foreach (object n in rawNav) if (n != null) navItems.Add(n);
+
+                        foreach (object nav in navItems)
+                        {
+                            string nTxt = (_wfCtrlTextProp.GetValue(nav) as string ?? "").Trim();
+                            if (Regex.IsMatch(nTxt, @"^(Frequencies|Frequenzen)$", RegexOptions.IgnoreCase))
+                                RemoveControlSafe(topChild, nav);
+                            else if (string.Equals(nTxt, "AWACS", StringComparison.OrdinalIgnoreCase))
+                                _wfCtrlTextProp.SetValue(nav, "Fighter Control");
+                        }
+                        continue;
+                    }
+
+                    // Pages host Panel (contains one FlowLayoutPanel per tab)
+                    if (!string.Equals(topType, "Panel", StringComparison.Ordinal)) continue;
+                    if (_wfCtrlControlsProp.GetValue(topChild) is not IEnumerable rawPages) continue;
+                    foreach (object page in rawPages)
+                    {
+                        if (page == null || !string.Equals(page.GetType().Name, "FlowLayoutPanel", StringComparison.Ordinal)) continue;
+                        var pKids = new List<object>();
+                        if (_wfCtrlControlsProp.GetValue(page) is IEnumerable rawPKids)
+                            foreach (object pk in rawPKids) if (pk != null) pKids.Add(pk);
+                        if (pKids.Count == 0) continue;
+
+                        string pageTitle = (_wfCtrlTextProp.GetValue(pKids[0]) as string ?? "").Trim();
+
+                        // 1. Frequencies page: empty its controls (without disposing) so search can never surface modern UHF freqs
+                        if (Regex.IsMatch(pageTitle, @"^(Frequencies|Frequenzen)$", RegexOptions.IgnoreCase))
+                        {
+                            foreach (object pk in pKids) RemoveControlSafe(page, pk);
+                            continue;
+                        }
+
+                        // 2. Remove whole banned sections (UPDATE in General, VOICE PER STATION in Voices)
+                        var removedSet = new HashSet<object>();
+                        for (int i = 0; i < pKids.Count; i++)
+                        {
+                            string txt = (_wfCtrlTextProp.GetValue(pKids[i]) as string ?? "").Trim();
+                            if (WwiiRemoveSectionHeaderRx.IsMatch(txt))
+                            {
+                                removedSet.Add(pKids[i]);
+                                if (i + 1 < pKids.Count)
+                                {
+                                    if (HasDirectUpdateControl(pKids[i + 1]))
+                                        SetCheckBoxesRecursive(pKids[i + 1], false);
+                                    removedSet.Add(pKids[i + 1]);
+                                }
+                            }
+                            else if (HasDirectUpdateControl(pKids[i]))
+                            {
+                                SetCheckBoxesRecursive(pKids[i], false);
+                                removedSet.Add(pKids[i]);
+                                if (i > 0)
+                                {
+                                    string prevTxt = (_wfCtrlTextProp.GetValue(pKids[i - 1]) as string ?? "").Trim();
+                                    if (UpdateHeaderTextRx.IsMatch(prevTxt))
+                                        removedSet.Add(pKids[i - 1]);
+                                }
+                            }
+                        }
+                        foreach (object rem in removedSet)
+                            RemoveControlSafe(page, rem);
+
+                        // 3. Modules page: lock core Warbirds modules ON, remove modern-only modules, compact WWII toggles
+                        if (Regex.IsMatch(pageTitle, @"^(Modules|Module)$", RegexOptions.IgnoreCase))
+                        {
+                            foreach (object pk in pKids)
+                                if (!removedSet.Contains(pk))
+                                    CustomizeModulesTable(pk);
+                            continue;
+                        }
+
+                        // 4. Filter & compact individual modern/conflicting rows in remaining TableLayoutPanels
+                        foreach (object pk in pKids)
+                            if (!removedSet.Contains(pk))
+                                CompactAndFilterTable(pk);
+
+                        // 5. AWACS page -> Fighter Control terminology
+                        if (string.Equals(pageTitle, "AWACS", StringComparison.OrdinalIgnoreCase))
+                            RelabelFighterControlControls(page);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static bool TryRunWarbirdsSettings()
+        {
+            try
+            {
+                BindingFlags allStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                Type uiType  = _dcsAsm?.GetType("DcsAtc.Ui");
+                Type setType = _dcsAsm?.GetType("DcsAtc.Settings");
+                MethodInfo loadCfg   = _progType?.GetMethod("LoadConfig", allStatic);
+                MethodInfo freeCon   = setType?.GetMethod("FreeConsole", allStatic);
+                MethodInfo staMethod = setType?.GetMethod("Sta", allStatic);
+                MethodInfo buildForm = setType?.GetMethod("Build", allStatic);
+                if (_progCfgField == null || loadCfg == null || staMethod == null || buildForm == null)
+                    return false;
+
+                try
+                {
+                    FieldInfo enField = uiType?.GetField("En", allStatic);
+                    if (enField != null)
+                    {
+                        string langFile = Path.Combine(AppContext.BaseDirectory, "lang.txt");
+                        bool isEn = File.Exists(langFile) &&
+                                    string.Equals(File.ReadAllText(langFile).Trim(), "en", StringComparison.OrdinalIgnoreCase);
+                        enField.SetValue(null, isEn);
+                    }
+                }
+                catch { }
+
+                loadCfg.Invoke(null, null);
+                object cfg = _progCfgField.GetValue(null);
+                if (cfg == null) return false;
+
+                try { freeCon?.Invoke(null, null); } catch { }
+
+                bool ran = false;
+                Action staBody = () =>
+                {
+                    object form = buildForm.Invoke(null, new object[] { cfg, true });
+                    if (form == null) return;
+                    try
+                    {
+                        EnsureWinFormsMetadata(form);
+                        StripSettingsUpdateSection(form);
+                        BrandWarbirdsSettingsForm(form);
+
+                        Type formBase = form.GetType();
+                        while (formBase != null && !string.Equals(formBase.FullName, "System.Windows.Forms.Form", StringComparison.Ordinal))
+                            formBase = formBase.BaseType;
+                        if (formBase == null) return;
+
+                        Type appType = formBase.Assembly.GetType("System.Windows.Forms.Application");
+                        MethodInfo runMethod = appType?.GetMethod("Run", BindingFlags.Public | BindingFlags.Static, null, new Type[] { formBase }, null);
+                        if (runMethod != null)
+                        {
+                            ran = true;
+                            runMethod.Invoke(null, new object[] { form });
+                        }
+                    }
+                    finally
+                    {
+                        if (form is IDisposable disp)
+                            try { disp.Dispose(); } catch { }
+                    }
+                };
+
+                staMethod.Invoke(null, new object[] { staBody });
+                return ran;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void WrapWheelSend()
+        {
+            // Re-check open forms/windows every 1s so Settings dialogs are patched immediately without overhead
+            if (_wheelWrappedOnce && (DateTime.UtcNow - _lastWheelWrapCheckUtc).TotalSeconds < 1.0) return;
+            _lastWheelWrapCheckUtc = DateTime.UtcNow;
+            try
+            {
+                PatchWpfSettingsWindows();
+                EnsureWinFormsMetadata();
+
+                Type ctrlType = _wfCtrlType;
+
+                var foundForms = new List<object>();
+                if (_winFormsOpenFormsProp?.GetValue(null) is IEnumerable forms)
+                {
+                    foreach (object f in forms)
+                        if (f != null && !foundForms.Contains(f)) foundForms.Add(f);
+                }
+                try
+                {
+                    IntPtr mainHwnd = Process.GetCurrentProcess().MainWindowHandle;
+                    if (mainHwnd != IntPtr.Zero && ctrlType != null)
+                    {
+                        object mainCtrl = ctrlType.GetMethod("FromHandle", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, new object[] { mainHwnd });
+                        if (mainCtrl != null && !foundForms.Contains(mainCtrl)) foundForms.Add(mainCtrl);
+                    }
+                }
+                catch { }
+
+                foreach (object f in foundForms)
+                {
+                    if (f == null) continue;
+                    if (_whType == null || f.GetType() != _whType)
+                    {
+                        bool handleReady = Convert.ToBoolean(f.GetType().GetProperty("IsHandleCreated")?.GetValue(f) ?? false);
+                        if (handleReady)
+                        {
+                            MethodInfo beginInv = f.GetType().GetMethod("BeginInvoke", new Type[] { typeof(Action) })
+                                               ?? f.GetType().GetMethod("BeginInvoke", new Type[] { typeof(Delegate) });
+                            Action act = () => { StripSettingsUpdateSection(f); BrandWarbirdsSettingsForm(f); };
+                            if (beginInv != null) beginInv.Invoke(f, new object[] { act });
+                            else act();
+                        }
+                    }
+                    if (_whSendField != null && _whType != null && f.GetType() == _whType)
                     {
                         _wheelWrappedOnce = true;
                         if (_whSendField.GetValue(f) is Action<string> curSend && curSend.Method.DeclaringType != typeof(WarbirdsRuntime))
@@ -2105,7 +3154,10 @@ namespace DcsAtc
                                         if (text.StartsWith("switch ", StringComparison.OrdinalIgnoreCase))
                                             RememberManualDestByName(text.Substring(7).Trim());
                                         else if (text.IndexOf("cancel emergency", StringComparison.OrdinalIgnoreCase) >= 0)
+                                        {
                                             _emergencyLockedAf = null;
+                                            ClearPilotEmergencyState(GetActivePilot(), clearPin: false);
+                                        }
                                         else if (text.IndexOf("going around", StringComparison.OrdinalIgnoreCase) >= 0)
                                         {
                                             _landingClearedAtUtc = DateTime.MinValue;
@@ -2161,7 +3213,7 @@ namespace DcsAtc
                                         string sPhrase = raw.Value.Item2 ?? "";
                                         string fullCmd = $"{sRole}: {sPhrase}";
                                         if (HiddenInWwii.Contains(fullCmd) ||
-                                            Regex.IsMatch(sPhrase, @"\b(gear\s+down|base|final|initial|overhead|leaving|ifr|squawk|c\s*r\s*p|airspeed|flight\s+following|cancel\s+approach|touch\s+and\s+go|closed\s+pattern|wheels)\b", RegexOptions.IgnoreCase))
+                                            Regex.IsMatch(sPhrase, @"\b(gear\s+down|base|final|initial|overhead|leaving|ifr|squawk|c\s*r\s*p|airspeed|knots|kts|flight\s+following|cancel\s+approach|touch\s+and\s+go|closed\s+pattern|wheels)\b", RegexOptions.IgnoreCase))
                                             return null;
                                         // Never suggest "runway vacated" before takeoff (e.g. when spawning directly on the runway at HoldShort)
                                         if (sPhrase.IndexOf("vacated", StringComparison.OrdinalIgnoreCase) >= 0 && !IsLandingOrRollout())
@@ -2240,6 +3292,11 @@ namespace DcsAtc
                     _lastDispatchAt = DateTime.UtcNow;
                     string act = text.Substring("WarbirdsGci:".Length).Trim().ToLowerInvariant();
                     if (act == "ground_report") HandleGroundTargetReport(fromWheel: true);
+                    else if (act == "target_smoke") HandleRequestTargetSmoke(fromWheel: true);
+                    else if (act == "target_flare") HandleRequestTargetFlare(fromWheel: true);
+                    else if (act == "arrival_flare") HandleRequestArrivalFlare(null, fromWheel: true);
+                    else if (act == "vector_home") HandleRequestVectorHome(fromWheel: true);
+                    else if (act == "clear_comms") HandleToggleClearComms(fromWheel: true);
                     return true;
                 }
                 if (text.StartsWith("WarbirdsAction:", StringComparison.OrdinalIgnoreCase))
@@ -2248,6 +3305,7 @@ namespace DcsAtc
                     _lastDispatchAt = DateTime.UtcNow;
                     string act = text.Substring("WarbirdsAction:".Length).Trim().ToLowerInvariant();
                     if (act == "show_crystals") ShowRadioCrystalsBanner(speak: true, fromWheel: true);
+                    else if (act == "clear_comms") HandleToggleClearComms(fromWheel: true);
                     return true;
                 }
                 // Center-circle Wheel.Suggested() dispatches ("Tower: clear of traffic", "Tower: inbound", etc.)
@@ -2293,11 +3351,16 @@ namespace DcsAtc
             File.WriteAllText(crewFile, action);
         }
 
+        private static DateTime _lastStockWingAtUtc = DateTime.MinValue;
+
         private static void ExecuteWingPayload(string payload)
         {
-            string tmp = Path.GetTempPath();
-            string wingFile = Path.Combine(tmp, "DcsAtc-Wing.txt");
-            File.WriteAllText(wingFile, payload);
+            if ((DateTime.UtcNow - _lastStockWingAtUtc).TotalSeconds > 1.5)
+            {
+                string tmp = Path.GetTempPath();
+                string wingFile = Path.Combine(tmp, "DcsAtc-Wing.txt");
+                File.WriteAllText(wingFile, payload);
+            }
         }
 
         private static double[] GetPlayerActiveVhfFreqs(object solo)
@@ -2593,8 +3656,9 @@ namespace DcsAtc
                 string afSpoken = NormalizeStationName(afName);
                 string cs = GetSpokenCallsign(solo);
 
-                _departedUntilUtc = DateTime.UtcNow.AddSeconds(60);
+                _departedUntilUtc = DateTime.UtcNow.AddSeconds(1800);
                 _departedCalled = true;
+                _lastPilotTowerReqUtc = DateTime.UtcNow;
 
                 if (solo != null && _progTowerForMethod != null)
                 {
@@ -2635,6 +3699,9 @@ namespace DcsAtc
                 _landingClearedAtUtc = DateTime.MinValue;
                 _inboundCheckedAf = null;
                 _emergencyLockedAf = null;
+                _departedCalled = false;
+                _commsQuiet = false;
+                _lastPilotTowerReqUtc = DateTime.UtcNow;
                 _shortFinalFlareAf = null;
                 _shortFinalFlareFired = false;
                 object solo = GetActivePilot();
@@ -2762,6 +3829,227 @@ namespace DcsAtc
             }
         }
 
+        private static readonly HashSet<string> _spokenTowerTrafficEvents = new(StringComparer.OrdinalIgnoreCase);
+        private static DateTime _lastProactiveTowerUtc = DateTime.MinValue;
+        private static DateTime _lastTowerPollUtc = DateTime.MinValue;
+        private static int _proactiveTowerCount;
+        private static bool _clearCommsHintShown;
+        private static bool _nightFlareAnnounced;
+
+        private static string FormatWwiiTrafficClass(string rawType, int count)
+        {
+            string t = rawType ?? "";
+            string s, p;
+            if (t.IndexOf("C-47", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a C-47 Skytrain"; p = "C-47 Skytrains"; }
+            else if (t.IndexOf("B-17", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Flying Fortress"; p = "Flying Fortresses"; }
+            else if (t.IndexOf("A-20", StringComparison.OrdinalIgnoreCase) >= 0) { s = "an A-20 Havoc"; p = "A-20 Havocs"; }
+            else if (t.IndexOf("Ju-88", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Junkers 88"; p = "Junkers 88s"; }
+            else if (t.IndexOf("P-51", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Mustang"; p = "Mustangs"; }
+            else if (t.IndexOf("P-47", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Thunderbolt"; p = "Thunderbolts"; }
+            else if (t.IndexOf("Spitfire", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Spitfire"; p = "Spitfires"; }
+            else if (t.IndexOf("F4U", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Corsair"; p = "Corsairs"; }
+            else if (t.IndexOf("Mosquito", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Mosquito"; p = "Mosquitos"; }
+            else if (t.IndexOf("Bf-109", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Messerschmitt"; p = "Messerschmitts"; }
+            else if (t.IndexOf("FW-190", StringComparison.OrdinalIgnoreCase) >= 0) { s = "a Focke-Wulf"; p = "Focke-Wulfs"; }
+            else { s = "friendly traffic"; p = "friendly fighters"; }
+            return count >= 2 ? $"a pair of {p}" : s;
+        }
+
+        /// <summary>
+        /// Tasteful, strictly rate-limited WWII Tower traffic advisories on Channel A (Home) and Channel B (Arrival).
+        /// Never speaks over queued transmissions, respects Clear Comms (_commsQuiet), and only calls high-value events
+        /// (short final, takeoff roll, Channel B pattern entry, and night flare path active).
+        /// </summary>
+        private static void PollImportantTowerChatter(bool wwii)
+        {
+            try
+            {
+                if (!wwii || _commsQuiet) return;
+                DateTime now = DateTime.UtcNow;
+                if ((now - _lastTowerPollUtc).TotalSeconds < 4.0) return;
+                _lastTowerPollUtc = now;
+
+                if ((now - _startupUtc).TotalSeconds < 18.0) return;
+                if ((now - _lastProactiveTowerUtc).TotalSeconds < 45.0) return;
+                if ((now - _lastPilotTowerReqUtc).TotalSeconds < 20.0) return;
+
+                // Never stack on top of any active or queued radio transmission
+                object sayQ = _progSayQueueField?.GetValue(null);
+                if (sayQ is ICollection col && col.Count > 0) return;
+
+                object solo = GetActivePilot();
+                if (solo == null || _afXField == null || _afZField == null) return;
+                if (!TryGetPlayerPos(out double px, out double pz)) return;
+
+                bool onA = IsPlayerOnChannelA(solo);
+                bool onB = !onA && IsPlayerOnChannelB(solo);
+                if (!onA && !onB) return;
+
+                object targetAf = onA ? _boundHomeAf : (_emergencyLockedAf ?? _boundDestAf ?? _manualDestAf);
+                double txFreq = onA ? _chA : _chB;
+                if (targetAf == null || txFreq <= 0) return;
+
+                double afX = Convert.ToDouble(_afXField.GetValue(targetAf));
+                double afZ = Convert.ToDouble(_afZField.GetValue(targetAf));
+                double playerNm = Math.Sqrt((px - afX) * (px - afX) + (pz - afZ) * (pz - afZ)) / 1852.0;
+                if (playerNm > (onA ? 12.0 : 15.0)) return;
+
+                string afName = _afNameField?.GetValue(targetAf) as string ?? "Airfield";
+                string afSpoken = NormalizeStationName(afName);
+                var info = GatherLandingFieldInfo(solo, targetAf);
+                string rwyCue = !string.IsNullOrWhiteSpace(info.RwySpoken) ? $", runway {info.RwySpoken}" : "";
+
+                // 1. One-time night flare path notice when Warclock lit the WWII runway flare path
+                if (_wcNightLights && !_nightFlareAnnounced && playerNm <= 10.0)
+                {
+                    _nightFlareAnnounced = true;
+                    _lastProactiveTowerUtc = now;
+                    string windCue = !string.IsNullOrWhiteSpace(info.WindStr) ? $", {info.WindStr}" : "";
+                    EnqueueTowerVoice($"{afSpoken} Tower", $"{afSpoken} Tower, flare path is lit{rwyCue}{windCue}.", new[] { txFreq });
+                    return;
+                }
+
+                string statePath = Path.Combine(Path.GetTempPath(), "DcsAtc-State.txt");
+                if (!File.Exists(statePath)) return;
+
+                string myUnit = "", myGroup = "";
+                try
+                {
+                    BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    myUnit = solo.GetType().GetField("Unit", bf)?.GetValue(solo) as string
+                          ?? solo.GetType().GetField("Name", bf)?.GetValue(solo) as string ?? "";
+                    int dash = myUnit.LastIndexOf('-');
+                    if (dash > 0) myGroup = myUnit.Substring(0, dash);
+                }
+                catch { }
+
+                string[] lines;
+                using (var fs = new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var sr = new StreamReader(fs))
+                    lines = sr.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+
+                // Group nearby friendly AI units by group name so a 2-ship/4-ship triggers only ONE concise call
+                var groups = new Dictionary<string, (string Type, int Count, double MinNm, double Ux, double Uz, double Alt, double Hdg, double Spd, bool InAir)>(StringComparer.OrdinalIgnoreCase);
+                foreach (string ln in lines)
+                {
+                    if (ln.Length < 12 || ln[0] != 'T') continue;
+                    string[] p = ln.Split(';');
+                    if (p.Length < 12) continue;
+                    string uName = p[1], gName = p[2], tName = p[3];
+                    if (!string.IsNullOrEmpty(myUnit) && string.Equals(uName, myUnit, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrEmpty(myGroup) && uName.StartsWith(myGroup + "-", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (int.TryParse(p[11], out int coal) && _crystalSide > 0 && coal != _crystalSide) continue;
+
+                    if (!double.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double ux)) continue;
+                    if (!double.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double uz)) continue;
+                    if (!double.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out double uAlt)) continue;
+                    if (!double.TryParse(p[7], NumberStyles.Float, CultureInfo.InvariantCulture, out double uHdg)) continue;
+                    if (!double.TryParse(p[8], NumberStyles.Float, CultureInfo.InvariantCulture, out double uSpd)) continue;
+                    bool inAir = p[9] == "1";
+
+                    double pd = Math.Sqrt((ux - px) * (ux - px) + (uz - pz) * (uz - pz));
+                    if (pd < 80.0) continue; // skip self
+
+                    double nm = Math.Sqrt((ux - afX) * (ux - afX) + (uz - afZ) * (uz - afZ)) / 1852.0;
+                    if (nm > 6.5) continue;
+
+                    string key = string.IsNullOrEmpty(gName) ? uName : gName;
+                    if (groups.TryGetValue(key, out var ex))
+                        groups[key] = nm < ex.MinNm ? (tName, ex.Count + 1, nm, ux, uz, uAlt, uHdg, uSpd, inAir) : (ex.Type, ex.Count + 1, ex.MinNm, ex.Ux, ex.Uz, ex.Alt, ex.Hdg, ex.Spd, ex.InAir);
+                    else
+                        groups[key] = (tName, 1, nm, ux, uz, uAlt, uHdg, uSpd, inAir);
+                }
+
+                bool playerOnGround = IsOnGround();
+                string chosenMsg = null;
+                string chosenKey = null;
+
+                // Priority 1: Aircraft on short final (0.7 - 4.0 NM, low, heading toward airfield)
+                foreach (var kv in groups)
+                {
+                    var g = kv.Value;
+                    if (!g.InAir || g.MinNm < 0.7 || g.MinNm > 4.0 || g.Alt > 850.0) continue;
+                    double toAf = Math.Atan2(afZ - g.Uz, afX - g.Ux);
+                    double diff = Math.Abs(Math.Atan2(Math.Sin(toAf - g.Hdg), Math.Cos(toAf - g.Hdg)));
+                    if (diff > 0.95) continue; // not heading toward field
+                    string evKey = $"{afName}|{kv.Key}|fin";
+                    if (_spokenTowerTrafficEvents.Contains(evKey)) continue;
+
+                    string desc = FormatWwiiTrafficClass(g.Type, g.Count);
+                    int mi = Math.Max(1, (int)Math.Round(g.MinNm));
+                    chosenKey = evKey;
+                    chosenMsg = playerOnGround
+                        ? $"Attention all aircraft, {afSpoken} Tower, {desc} on {mi}-mile final{rwyCue}. Hold short."
+                        : $"Traffic alert, {afSpoken} Tower, {desc} on {mi}-mile final{rwyCue}. Watch your spacing.";
+                    break;
+                }
+
+                // Priority 2: Aircraft rolling / taking off on active runway
+                if (chosenMsg == null)
+                {
+                    foreach (var kv in groups)
+                    {
+                        var g = kv.Value;
+                        if (g.InAir || g.MinNm > 1.0 || g.Spd < 20.0) continue;
+                        string evKey = $"{afName}|{kv.Key}|dep";
+                        if (_spokenTowerTrafficEvents.Contains(evKey)) continue;
+
+                        string desc = FormatWwiiTrafficClass(g.Type, g.Count);
+                        chosenKey = evKey;
+                        chosenMsg = $"{afSpoken} Tower, {desc} rolling{rwyCue}.";
+                        break;
+                    }
+                }
+
+                // Priority 3 (Channel B arrival awareness): Traffic entering the pattern 4 - 6.5 NM out
+                if (chosenMsg == null && onB && !playerOnGround)
+                {
+                    foreach (var kv in groups)
+                    {
+                        var g = kv.Value;
+                        if (!g.InAir || g.MinNm < 4.0 || g.MinNm > 6.5 || g.Alt > 1400.0) continue;
+                        double toAf = Math.Atan2(afZ - g.Uz, afX - g.Ux);
+                        double diff = Math.Abs(Math.Atan2(Math.Sin(toAf - g.Hdg), Math.Cos(toAf - g.Hdg)));
+                        if (diff > 1.05) continue;
+                        string evKey = $"{afName}|{kv.Key}|pat";
+                        if (_spokenTowerTrafficEvents.Contains(evKey)) continue;
+
+                        double brg = (Math.Atan2(g.Uz - afZ, g.Ux - afX) * 180.0 / Math.PI + 360.0) % 360.0;
+                        string card = brg switch
+                        {
+                            >= 337.5 or < 22.5 => "north",
+                            < 67.5             => "northeast",
+                            < 112.5            => "east",
+                            < 157.5            => "southeast",
+                            < 202.5            => "south",
+                            < 247.5            => "southwest",
+                            < 292.5            => "west",
+                            _                  => "northwest"
+                        };
+                        string desc = FormatWwiiTrafficClass(g.Type, g.Count);
+                        int mi = Math.Max(4, (int)Math.Round(g.MinNm));
+                        chosenKey = evKey;
+                        chosenMsg = $"{afSpoken} Tower, traffic entering the pattern, {desc}, {mi} miles {card}{rwyCue}.";
+                        break;
+                    }
+                }
+
+                if (chosenMsg == null || chosenKey == null) return;
+                _spokenTowerTrafficEvents.Add(chosenKey);
+                _lastProactiveTowerUtc = now;
+                _proactiveTowerCount++;
+                EnqueueTowerVoice($"{afSpoken} Tower", chosenMsg, new[] { txFreq });
+
+                // Gentle, non-intrusive Clear Comms cue once per busy field so player knows they can quiet chatter anytime
+                if (_proactiveTowerCount == 2 && !_clearCommsHintShown)
+                {
+                    _clearCommsHintShown = true;
+                    WriteDcsBanner("[TOWER TRAFFIC] Busy field — say 'Clear Comms' (or Radial Wheel -> Clear Comms) anytime to quiet Tower traffic calls.");
+                }
+            }
+            catch { }
+        }
+
         private static (string RwyCode, string RwySpoken, string WindStr, string AltStr, string PatternPhrase, object TowerObj)
             GatherLandingFieldInfo(object solo, object af)
         {
@@ -2875,6 +4163,9 @@ namespace DcsAtc
 
                 _inboundCheckedAf = af;
                 _inboundCheckedAtUtc = DateTime.UtcNow;
+                _departedCalled = false;
+                _commsQuiet = false;
+                _lastPilotTowerReqUtc = DateTime.UtcNow;
 
                 string posCue = "";
                 if (distNm > 1.5 && distNm < 120.0)
@@ -2916,6 +4207,8 @@ namespace DcsAtc
                     && (DateTime.UtcNow - _inboundCheckedAtUtc).TotalMinutes < 10.0;
 
                 _landingClearedAtUtc = DateTime.UtcNow;
+                _departedCalled = false;
+                _lastPilotTowerReqUtc = DateTime.UtcNow;
                 string afName = _afNameField?.GetValue(af) as string ?? "Airfield";
                 string afSpoken = NormalizeStationName(afName);
                 string cs = GetSpokenCallsign(solo);
@@ -3083,48 +4376,78 @@ namespace DcsAtc
                     }
                 }
 
-                // Ignore missing or stale intel (e.g. MP client where host script doesn't run)
-                if (path == null || (DateTime.UtcNow - mtime).TotalSeconds > 90.0)
-                {
-                    EnqueueFighterControlVoice($"{cs}, Fighter Control, no ground target reports in your sector.");
-                    return;
-                }
-
                 string bestCat = null;
                 bool bestMoving = false;
                 double bestDistNm = double.MaxValue;
                 int bestHdg = 360;
+                double bestGx = 0, bestGz = 0;
 
-                foreach (string raw in File.ReadAllLines(path))
+                if (path != null && (DateTime.UtcNow - mtime).TotalSeconds <= 90.0)
                 {
-                    if (string.IsNullOrWhiteSpace(raw)) continue;
-                    string[] parts = raw.Split('|');
-                    if (parts.Length < 6) continue;
-                    if (!int.TryParse(parts[0], out int side)) continue;
-                    if (_crystalSide != 0 && side != _crystalSide) continue;
-                    string cat = parts[1].Trim();
-                    bool moving = parts[3].Trim() == "1";
-                    if (!double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double gx)) continue;
-                    if (!double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double gz)) continue;
-
-                    double dx = gx - px;
-                    double dz = gz - pz;
-                    double distNm = Math.Sqrt(dx * dx + dz * dz) / 1852.0;
-                    if (distNm > 60.0) continue;
-
-                    if (distNm < bestDistNm)
+                    foreach (string raw in File.ReadAllLines(path))
                     {
-                        bestDistNm = distNm;
-                        bestCat = cat;
-                        bestMoving = moving;
-                        int h = (int)Math.Round((Math.Atan2(dz, dx) * 180.0 / Math.PI + 360.0) % 360.0);
-                        bestHdg = h == 0 ? 360 : h;
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        string[] parts = raw.Split('|');
+                        if (parts.Length < 6) continue;
+                        if (!int.TryParse(parts[0], out int side)) continue;
+                        if (_crystalSide != 0 && side != _crystalSide) continue;
+                        string cat = parts[1].Trim();
+                        bool moving = parts[3].Trim() == "1";
+                        if (!double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double gx)) continue;
+                        if (!double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double gz)) continue;
+
+                        double dx = gx - px;
+                        double dz = gz - pz;
+                        double distNm = Math.Sqrt(dx * dx + dz * dz) / 1852.0;
+                        if (distNm > 60.0) continue;
+
+                        if (distNm < bestDistNm)
+                        {
+                            bestDistNm = distNm;
+                            bestCat = cat;
+                            bestMoving = moving;
+                            bestGx = gx;
+                            bestGz = gz;
+                            int h = (int)Math.Round((Math.Atan2(dz, dx) * 180.0 / Math.PI + 360.0) % 360.0);
+                            bestHdg = h == 0 ? 360 : h;
+                        }
+                    }
+                }
+
+                string radarWarn = (_wcActive && _wcRadarsTotal > 0 && _wcRadarsAlive == 0)
+                    ? " Radar net is down, visual Observer Corps plots only."
+                    : "";
+
+                if (_wcActive && !string.IsNullOrWhiteSpace(_wcTargetName))
+                {
+                    double tdx = _wcTargetX - px, tdz = _wcTargetZ - pz;
+                    double tDistNm = Math.Sqrt(tdx * tdx + tdz * tdz) / 1852.0;
+                    if (tDistNm <= 85.0)
+                    {
+                        int tHdg = (int)Math.Round((Math.Atan2(tdz, tdx) * 180.0 / Math.PI + 360.0) % 360.0);
+                        if (tHdg == 0) tHdg = 360;
+                        int tNm = Math.Max(1, (int)Math.Round(tDistNm));
+                        string tMile = tNm == 1 ? "mile" : "miles";
+                        string tRel = hasHdg ? (" " + DescribeRelativeSector(tHdg, playerHdg)) : "";
+                        string flakCue = !string.IsNullOrWhiteSpace(_wcFlak) ? $" Expect heavy flak near {_wcFlak}." : "";
+                        string extra = "";
+                        if (bestCat != null && bestDistNm <= 40.0)
+                        {
+                            double sepNm = Math.Sqrt((bestGx - _wcTargetX) * (bestGx - _wcTargetX) + (bestGz - _wcTargetZ) * (bestGz - _wcTargetZ)) / 1852.0;
+                            if (sepNm > 2.0)
+                            {
+                                int rNm = Math.Max(1, (int)Math.Round(bestDistNm));
+                                extra = $" Also, {DescribeGroundCategory(bestCat, bestMoving)} {rNm} {(rNm == 1 ? "mile" : "miles")}, heading {SpellHeading3(bestHdg)}.";
+                            }
+                        }
+                        EnqueueFighterControlVoice($"{cs}, Fighter Control, your objective {_wcTargetName} is {tNm} {tMile}{tRel}, heading {SpellHeading3(tHdg)}.{flakCue}{extra}{radarWarn}");
+                        return;
                     }
                 }
 
                 if (bestCat == null)
                 {
-                    EnqueueFighterControlVoice($"{cs}, Fighter Control, no ground target reports in your sector.");
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, no ground target reports in your sector.{radarWarn}");
                     return;
                 }
 
@@ -3132,8 +4455,414 @@ namespace DcsAtc
                 int roundedNm = Math.Max(1, (int)Math.Round(bestDistNm));
                 string mileWord = roundedNm == 1 ? "mile" : "miles";
                 string rel = hasHdg ? (" " + DescribeRelativeSector(bestHdg, playerHdg)) : "";
-                string msg = $"{cs}, Fighter Control, we have a report of {desc} {roundedNm} {mileWord}{rel}, heading {SpellHeading3(bestHdg)}.";
+                string msg = $"{cs}, Fighter Control, we have a report of {desc} {roundedNm} {mileWord}{rel}, heading {SpellHeading3(bestHdg)}.{radarWarn}";
                 EnqueueFighterControlVoice(msg);
+            }
+            catch { }
+        }
+
+        private static string PickGroundIntelFile()
+        {
+            string tmpRoot = Path.GetTempPath();
+            string[] candidates = new[]
+            {
+                Path.Combine(tmpRoot, "DCS", "DcsAtc-WarbirdsGround.txt"),
+                Path.Combine(tmpRoot, "DCS.openbeta", "DcsAtc-WarbirdsGround.txt"),
+                Path.Combine(tmpRoot, "DcsAtc-WarbirdsGround.txt")
+            };
+            string bestPath = null;
+            DateTime bestTime = DateTime.MinValue;
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c))
+                {
+                    DateTime t = File.GetLastWriteTimeUtc(c);
+                    if (t > bestTime) { bestTime = t; bestPath = c; }
+                }
+            }
+            return bestPath;
+        }
+
+        private static void WriteDcsTargetSmoke(double x, double z, int color = 3)
+        {
+            try
+            {
+                string payload = string.Format(CultureInfo.InvariantCulture, "{0:F1}|{1:F1}|{2}\n", x, z, color);
+                string tmpRoot = Path.GetTempPath();
+                string dcsTmp = Path.Combine(tmpRoot, "DCS");
+                if (Directory.Exists(dcsTmp))
+                    File.WriteAllText(Path.Combine(dcsTmp, "DcsAtc-WarbirdsSmoke.txt"), payload);
+                string obTmp = Path.Combine(tmpRoot, "DCS.openbeta");
+                if (Directory.Exists(obTmp))
+                    File.WriteAllText(Path.Combine(obTmp, "DcsAtc-WarbirdsSmoke.txt"), payload);
+            }
+            catch { }
+        }
+
+        private static void HandleToggleClearComms(bool fromWheel = false, bool? forceQuiet = null)
+        {
+            try
+            {
+                object solo = GetActivePilot();
+                string cs = GetSpokenCallsign(solo);
+                _commsQuiet = forceQuiet ?? !_commsQuiet;
+
+                bool onGci = (_chC > 0 && Math.Abs(_lastSrsTxFreq - _chC) < 0.02);
+                if (onGci)
+                {
+                    double[] gciFreqs = _chC > 0 ? new double[] { _chC } : GetPlayerActiveVhfFreqs(solo);
+                    _lastPilotGciReqUtc = DateTime.UtcNow;
+                    if (fromWheel)
+                    {
+                        string callTxt = _commsQuiet
+                            ? $"Fighter Control, {cs}, clear comms, standing by."
+                            : $"Fighter Control, {cs}, resuming comms.";
+                        EnqueuePilotVoice("AWACS", callTxt, gciFreqs);
+                    }
+                    string reply = _commsQuiet
+                        ? $"{cs}, Fighter Control, roger, clear comms. Standing by until you call."
+                        : $"{cs}, Fighter Control, roger, resuming normal advisories.";
+                    EnqueueFighterControlVoice(reply);
+                }
+                else
+                {
+                    object af = ResolveAirfieldForTowerCall(solo, null, preferHome: _departedCalled == false);
+                    string afName = af != null ? (_afNameField?.GetValue(af) as string ?? "Tower") : "Tower";
+                    string afSpoken = NormalizeStationName(afName);
+                    _lastPilotTowerReqUtc = DateTime.UtcNow;
+                    if (fromWheel)
+                    {
+                        string callTxt = _commsQuiet
+                            ? $"{afSpoken} Tower, {cs}, clear comms, standing by."
+                            : $"{afSpoken} Tower, {cs}, resuming comms.";
+                        EnqueuePilotVoice("Tower", callTxt);
+                    }
+                    string reply = _commsQuiet
+                        ? $"{cs}, {afSpoken} Tower, roger, clear comms. Standing by until you call."
+                        : $"{cs}, {afSpoken} Tower, roger, resuming normal advisories.";
+                    EnqueueTowerVoice($"{afSpoken} Tower", reply);
+                }
+            }
+            catch { }
+        }
+
+        private static void HandleRequestTargetSmoke(bool fromWheel = false)
+        {
+            try
+            {
+                object solo = GetActivePilot();
+                string cs = GetSpokenCallsign(solo);
+                double[] gciFreqs = _chC > 0 ? new double[] { _chC } : GetPlayerActiveVhfFreqs(solo);
+                _lastPilotGciReqUtc = DateTime.UtcNow;
+
+                if (fromWheel)
+                    EnqueuePilotVoice("AWACS", $"Fighter Control, {cs}, request smoke on target.", gciFreqs);
+
+                if (!TryGetPlayerPos(out double px, out double pz))
+                {
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, negative, no position plot available.");
+                    return;
+                }
+                double playerHdg = 0;
+                bool hasHdg = false;
+                try
+                {
+                    BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    object tel = _progCurrentTelMethod?.Invoke(null, null)
+                              ?? solo?.GetType().GetField("Tel", bf)?.GetValue(solo);
+                    object hObj = tel?.GetType().GetProperty("Hdg", bf)?.GetValue(tel)
+                               ?? tel?.GetType().GetField("Hdg", bf)?.GetValue(tel);
+                    if (hObj != null) { playerHdg = Convert.ToDouble(hObj); hasHdg = true; }
+                }
+                catch { }
+
+                var liveTargets = new List<(string Cat, double X, double Z)>();
+                string path = PickGroundIntelFile();
+                if (path != null)
+                {
+                    foreach (string raw in File.ReadAllLines(path))
+                    {
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        string[] parts = raw.Split('|');
+                        if (parts.Length < 6) continue;
+                        if (!int.TryParse(parts[0], out int side)) continue;
+                        if (_crystalSide != 0 && side != _crystalSide) continue;
+                        if (!double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double gx)) continue;
+                        if (!double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double gz)) continue;
+                        liveTargets.Add((parts[1].Trim(), gx, gz));
+                    }
+                }
+
+                double tx = 0, tz = 0;
+                string label = null;
+
+                if (_wcActive && !string.IsNullOrWhiteSpace(_wcTargetName))
+                {
+                    double tDistNm = Math.Sqrt((_wcTargetX - px) * (_wcTargetX - px) + (_wcTargetZ - pz) * (_wcTargetZ - pz)) / 1852.0;
+                    if (tDistNm <= 85.0)
+                    {
+                        tx = _wcTargetX;
+                        tz = _wcTargetZ;
+                        label = _wcTargetName;
+                        // Snap to closest live hostile column/unit within 5 NM so moving convoys get exact smoke
+                        double bestSnap = 5.0 * 1852.0;
+                        foreach (var g in liveTargets)
+                        {
+                            double sd = Math.Sqrt((g.X - _wcTargetX) * (g.X - _wcTargetX) + (g.Z - _wcTargetZ) * (g.Z - _wcTargetZ));
+                            if (sd < bestSnap) { bestSnap = sd; tx = g.X; tz = g.Z; }
+                        }
+                    }
+                }
+
+                if (label == null)
+                {
+                    double bestNm = 25.0;
+                    foreach (var g in liveTargets)
+                    {
+                        double nm = Math.Sqrt((g.X - px) * (g.X - px) + (g.Z - pz) * (g.Z - pz)) / 1852.0;
+                        if (nm < bestNm)
+                        {
+                            bestNm = nm;
+                            tx = g.X;
+                            tz = g.Z;
+                            label = DescribeGroundCategory(g.Cat, false);
+                        }
+                    }
+                }
+
+                if (label == null)
+                {
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, no ground observer in position to mark a target in your sector.");
+                    return;
+                }
+
+                WriteDcsTargetSmoke(tx, tz, 3);
+                double dx = tx - px, dz = tz - pz;
+                double distNm = Math.Sqrt(dx * dx + dz * dz) / 1852.0;
+                int hdg = (int)Math.Round((Math.Atan2(dz, dx) * 180.0 / Math.PI + 360.0) % 360.0);
+                if (hdg == 0) hdg = 360;
+                int roundedNm = Math.Max(1, (int)Math.Round(distNm));
+                string mileWord = roundedNm == 1 ? "mile" : "miles";
+                string rel = hasHdg ? (" " + DescribeRelativeSector(hdg, playerHdg)) : "";
+
+                EnqueueFighterControlVoice($"{cs}, Fighter Control, ground recon popping orange smoke on {label}, {roundedNm} {mileWord}{rel}, heading {SpellHeading3(hdg)}.");
+            }
+            catch { }
+        }
+
+        private static bool TryGetPlayerHeading(object solo, out double hdg)
+        {
+            hdg = 0;
+            try
+            {
+                BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                object tel = _progCurrentTelMethod?.Invoke(null, null)
+                          ?? solo?.GetType().GetField("Tel", bf)?.GetValue(solo);
+                object hObj = tel?.GetType().GetProperty("Hdg", bf)?.GetValue(tel)
+                           ?? tel?.GetType().GetField("Hdg", bf)?.GetValue(tel);
+                if (hObj != null) { hdg = Convert.ToDouble(hObj); return true; }
+            }
+            catch { }
+            return false;
+        }
+
+        private static object ResolveArrivalOrHomeAirfield(object solo, string spokenText = null)
+        {
+            IList fields = _progFieldsField?.GetValue(null) as IList;
+            if (!string.IsNullOrWhiteSpace(spokenText) && fields != null)
+            {
+                Match fm = Regex.Match(spokenText, @"\b(?:at|for|over|to)\s+([A-Za-z][A-Za-z0-9'\-\s]{2,28})$", RegexOptions.IgnoreCase);
+                if (fm.Success)
+                {
+                    string cand = fm.Groups[1].Value.Trim();
+                    if (!Regex.IsMatch(cand, @"^(?:arrival|home|base|landing|target|the\s+target|the\s+field|the\s+airfield|me|us)$", RegexOptions.IgnoreCase))
+                    {
+                        object named = FindFieldByName(fields, cand) ?? FindBestAirfieldFuzzy(fields, cand);
+                        if (named != null) return named;
+                    }
+                }
+            }
+            return _emergencyLockedAf ?? _boundDestAf ?? _manualDestAf ?? _boundHomeAf
+                   ?? GetSoloActiveAirfield(solo) ?? FindNearestFriendlyAirfield(out _, out _);
+        }
+
+        private static void HandleRequestTargetFlare(bool fromWheel = false)
+        {
+            try
+            {
+                object solo = GetActivePilot();
+                string cs = GetSpokenCallsign(solo);
+                double[] gciFreqs = _chC > 0 ? new double[] { _chC } : GetPlayerActiveVhfFreqs(solo);
+                _lastPilotGciReqUtc = DateTime.UtcNow;
+
+                if (fromWheel)
+                    EnqueuePilotVoice("AWACS", $"Fighter Control, {cs}, request flare near target.", gciFreqs);
+
+                if (!TryGetPlayerPos(out double px, out double pz))
+                {
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, negative, no position plot available.");
+                    return;
+                }
+                bool hasHdg = TryGetPlayerHeading(solo, out double playerHdg);
+
+                var liveTargets = new List<(string Cat, double X, double Z)>();
+                string path = PickGroundIntelFile();
+                if (path != null)
+                {
+                    foreach (string raw in File.ReadAllLines(path))
+                    {
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        string[] parts = raw.Split('|');
+                        if (parts.Length < 6) continue;
+                        if (!int.TryParse(parts[0], out int side)) continue;
+                        if (_crystalSide != 0 && side != _crystalSide) continue;
+                        if (!double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double gx)) continue;
+                        if (!double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double gz)) continue;
+                        liveTargets.Add((parts[1].Trim(), gx, gz));
+                    }
+                }
+
+                double tx = 0, tz = 0;
+                string label = null;
+
+                if (_wcActive && !string.IsNullOrWhiteSpace(_wcTargetName))
+                {
+                    double tDistNm = Math.Sqrt((_wcTargetX - px) * (_wcTargetX - px) + (_wcTargetZ - pz) * (_wcTargetZ - pz)) / 1852.0;
+                    if (tDistNm <= 85.0)
+                    {
+                        tx = _wcTargetX;
+                        tz = _wcTargetZ;
+                        label = _wcTargetName;
+                        double bestSnap = 5.0 * 1852.0;
+                        foreach (var g in liveTargets)
+                        {
+                            double sd = Math.Sqrt((g.X - _wcTargetX) * (g.X - _wcTargetX) + (g.Z - _wcTargetZ) * (g.Z - _wcTargetZ));
+                            if (sd < bestSnap) { bestSnap = sd; tx = g.X; tz = g.Z; }
+                        }
+                    }
+                }
+
+                if (label == null)
+                {
+                    double bestNm = 40.0;
+                    foreach (var g in liveTargets)
+                    {
+                        double nm = Math.Sqrt((g.X - px) * (g.X - px) + (g.Z - pz) * (g.Z - pz)) / 1852.0;
+                        if (nm < bestNm)
+                        {
+                            bestNm = nm;
+                            tx = g.X;
+                            tz = g.Z;
+                            label = DescribeGroundCategory(g.Cat, false);
+                        }
+                    }
+                }
+
+                if (label == null)
+                {
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, no ground spotter in position to fire a target flare in your sector.");
+                    return;
+                }
+
+                // Trigger 2 Yellow Very flares near the target (color 3 = Yellow)
+                WriteDcsBanner(string.Format(CultureInfo.InvariantCulture, "[FLARE_POS:{0:F1}|{1:F1}|3]", tx, tz));
+                double dx = tx - px, dz = tz - pz;
+                double distNm = Math.Sqrt(dx * dx + dz * dz) / 1852.0;
+                int hdg = (int)Math.Round((Math.Atan2(dz, dx) * 180.0 / Math.PI + 360.0) % 360.0);
+                if (hdg == 0) hdg = 360;
+                int roundedNm = Math.Max(1, (int)Math.Round(distNm));
+                string mileWord = roundedNm == 1 ? "mile" : "miles";
+                string rel = hasHdg ? (" " + DescribeRelativeSector(hdg, playerHdg)) : "";
+
+                EnqueueFighterControlVoice($"{cs}, Fighter Control, ground spotters firing yellow flares near {label}, {roundedNm} {mileWord}{rel}, heading {SpellHeading3(hdg)}.");
+            }
+            catch { }
+        }
+
+        private static void HandleRequestArrivalFlare(string spokenText = null, bool fromWheel = false, bool onTowerChannel = false)
+        {
+            try
+            {
+                object solo = GetActivePilot();
+                string cs = GetSpokenCallsign(solo);
+                object af = ResolveArrivalOrHomeAirfield(solo, spokenText);
+                double[] gciFreqs = _chC > 0 ? new double[] { _chC } : GetPlayerActiveVhfFreqs(solo);
+
+                if (onTowerChannel) _lastPilotTowerReqUtc = DateTime.UtcNow;
+                else _lastPilotGciReqUtc = DateTime.UtcNow;
+
+                if (af == null)
+                {
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, negative, no arrival airfield selected.");
+                    return;
+                }
+
+                string afName = _afNameField?.GetValue(af) as string ?? "Airfield";
+                string afSpoken = NormalizeStationName(afName);
+
+                if (fromWheel)
+                    EnqueuePilotVoice("AWACS", $"Fighter Control, {cs}, request homing flare at {afSpoken}.", gciFreqs);
+
+                WriteDcsBanner($"[FLARE_HOMING] {afName}");
+
+                string posCue = "";
+                if (TryGetPlayerPos(out double px, out double pz))
+                {
+                    double distNm = GetDistanceNmToAirfield(af, px, pz);
+                    int hdg = GetHeadingToAirfield(af, px, pz);
+                    bool hasHdg = TryGetPlayerHeading(solo, out double playerHdg);
+                    int roundedNm = Math.Max(1, (int)Math.Round(distNm));
+                    string mileWord = roundedNm == 1 ? "mile" : "miles";
+                    string rel = hasHdg ? (" " + DescribeRelativeSector(hdg, playerHdg)) : "";
+                    posCue = $" Field is {roundedNm} {mileWord}{rel}, heading {SpellHeading3(hdg)}.";
+                }
+
+                if (onTowerChannel && !fromWheel)
+                    EnqueueTowerVoice($"{afSpoken} Tower", $"{cs}, {afSpoken} Tower, roger, firing yellow homing flares now.{posCue}");
+                else
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, roger, {afSpoken} Tower firing yellow homing flares now.{posCue}");
+            }
+            catch { }
+        }
+
+        private static void HandleRequestVectorHome(bool fromWheel = false)
+        {
+            try
+            {
+                object solo = GetActivePilot();
+                string cs = GetSpokenCallsign(solo);
+                double[] gciFreqs = _chC > 0 ? new double[] { _chC } : GetPlayerActiveVhfFreqs(solo);
+                _lastPilotGciReqUtc = DateTime.UtcNow;
+
+                if (fromWheel)
+                    EnqueuePilotVoice("AWACS", $"Fighter Control, {cs}, request vector home.", gciFreqs);
+
+                object af = ResolveArrivalOrHomeAirfield(solo, null);
+                if (af == null || !TryGetPlayerPos(out double px, out double pz))
+                {
+                    EnqueueFighterControlVoice($"{cs}, Fighter Control, unable to plot vector home, no arrival airfield set.");
+                    return;
+                }
+
+                string afName = _afNameField?.GetValue(af) as string ?? "Home";
+                string afSpoken = NormalizeStationName(afName);
+                double distNm = GetDistanceNmToAirfield(af, px, pz);
+                int hdg = GetHeadingToAirfield(af, px, pz);
+                bool hasHdg = TryGetPlayerHeading(solo, out double playerHdg);
+                int roundedNm = Math.Max(1, (int)Math.Round(distNm));
+                string mileWord = roundedNm == 1 ? "mile" : "miles";
+                string rel = hasHdg ? (" " + DescribeRelativeSector(hdg, playerHdg)) : "";
+
+                string chanHint = "";
+                if (distNm <= 10.0)
+                {
+                    bool useChA = ReferenceEquals(af, _boundHomeAf) && (_boundDestAf == null || ReferenceEquals(_boundDestAf, _boundHomeAf));
+                    chanHint = useChA
+                        ? $" Switch to Channel A for {afSpoken} Tower when ready."
+                        : $" Switch to Channel B for {afSpoken} Tower when ready.";
+                }
+
+                EnqueueFighterControlVoice($"{cs}, Fighter Control, steer heading {SpellHeading3(hdg)} for {afSpoken}, {roundedNm} {mileWord}{rel}.{chanHint}");
             }
             catch { }
         }
@@ -3235,6 +4964,13 @@ namespace DcsAtc
                     int wbActIdx = line.IndexOf("WarbirdsAction:", StringComparison.OrdinalIgnoreCase);
                     if (wbActIdx >= 0) { DispatchWarbirdsCommand(line.Substring(wbActIdx).Trim()); continue; }
 
+                    // Track stock DCS-ATC wingman dispatches to prevent double-dispatch (DCS speaks native wingman audio)
+                    if (line.IndexOf("[LOG] [DCS] Wingman ", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        _lastStockWingAtUtc = DateTime.UtcNow;
+                        continue;
+                    }
+
                     // Track exact SRS transmit frequency for channel-scoped voice commands
                     if (line.Contains("[SRS] Sendung", StringComparison.OrdinalIgnoreCase))
                     {
@@ -3272,9 +5008,9 @@ namespace DcsAtc
                         if (cIdx >= 0) spoken = line.Substring(cIdx + 2).Trim();
                     }
 
-                    // Hands-free Channel B arrival voice command ("Channel B Azeville", "Set arrival Funtington", "Destination Tangmere")
+                    // Hands-free Channel B arrival voice command ("Channel B Azeville", "Set channel B arrival to Azeville", "Set arrival Funtington")
                     Match destMatch = Regex.Match(spoken,
-                        @"\b(?:(?:program|tune|set)\s+)?(?:channel\s+(?:b|bravo|be|bee|two|2)|(?:set\s+)?(?:arrival|destination|landing(?:\s+field)?|alternate))\s+(?:to\s+|at\s+|is\s+)?([a-z0-9\-\s']{3,45})",
+                        @"\b(?:(?:program|tune|set)\s+)?(?:channel\s+(?:b|bravo|be|bee|two|2)(?:\s+(?:arrival|destination|landing(?:\s+field)?|alternate))?|(?:set\s+)?(?:arrival|destination|landing(?:\s+field)?|alternate))\s+(?:to\s+|at\s+|is\s+|as\s+)?([a-z0-9\-\s']{3,45})",
                         RegexOptions.IgnoreCase);
                     if (destMatch.Success)
                     {
@@ -3282,7 +5018,8 @@ namespace DcsAtc
                         if (SetChannelBArrival(target, announce: true))
                         {
                             _lastVoiceCmdAt = DateTime.UtcNow;
-                            _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
+                            _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
+                            _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
                             continue;
                         }
                     }
@@ -3292,14 +5029,39 @@ namespace DcsAtc
                     if (low.Contains("cancel emergency"))
                     {
                         _emergencyLockedAf = null;
+                        ClearPilotEmergencyState(GetActivePilot(), clearPin: false);
                     }
 
                     // Mayday / Pan-Pan on ANY channel (A, B, C, or D): auto-lock Channel B to nearest friendly airfield
                     // with 1-line DCS banner cue (Fighter Control / Tower answers directly — no duplicate mid-air Crew Chief voice!)
                     if (Regex.IsMatch(low, @"\b(mayday|pan\s+pan)\b"))
                     {
+                        _commsQuiet = false;
                         TriggerMaydayEmergencyRedirect(speakCrew: false);
                     }
+
+                    // Clear Comms / Radio Silence / Resume Comms on ANY channel (including Channel C Fighter Control!)
+                    if (Regex.IsMatch(low, @"\b(clear\s+comms|quiet\s+radio|radio\s+silence|radio\s+science|hold\s+(?:all\s+)?calls|silence\s+(?:comms|radio)|stand\s*by\s+(?:comms|radio))\b"))
+                    {
+                        _lastVoiceCmdAt = DateTime.UtcNow;
+                        _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        HandleToggleClearComms(fromWheel: false, forceQuiet: true);
+                        continue;
+                    }
+                    if (Regex.IsMatch(low, @"\b(resume\s+comms|comms\s+normal|back\s+on\s+comms|cancel\s+(?:radio\s+)?silence|resume\s+calls)\b"))
+                    {
+                        _lastVoiceCmdAt = DateTime.UtcNow;
+                        _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        HandleToggleClearComms(fromWheel: false, forceQuiet: false);
+                        continue;
+                    }
+
+                    if (Regex.IsMatch(low, @"\bcheck(?:ing)?\s+in\b"))
+                        _commsQuiet = false;
 
                     // On-demand Radio Crystal Reminder ("check crystals", "show crystals", "radio card")
                     if (Regex.IsMatch(low, @"\b(check|show|read)\s+(?:radio\s+)?crystals\b|\bradio\s+card\b"))
@@ -3324,7 +5086,7 @@ namespace DcsAtc
                             HandleAirborneRunwayClear();
                             continue;
                         }
-                        if (!onGround && Regex.IsMatch(low, @"\b(permission\s+to\s+land|request(?:ing)?\s+(?:to\s+)?land|request(?:ing)?\s+landing|(?:field|runway|airfield)\s+in\s+sight|coming\s+in\s+(?:for\s+)?(?:final|landing|to\s+land)|straight\s+(?:in|end))\b"))
+                        if (!onGround && Regex.IsMatch(low, @"\b(permission\s+to\s+land|request(?:ing)?\s+(?:to\s+)?land|request(?:ing)?\s+landing|(?:field|runway|airfield|landing|strip|base)\s+in\s+sight|visual\s+(?:on\s+)?(?:the\s+)?(?:field|runway|strip)|coming\s+in\s+(?:for\s+)?(?:final|landing|to\s+land)|straight\s+(?:in|end))\b"))
                         {
                             _lastVoiceCmdAt = DateTime.UtcNow;
                             _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
@@ -3350,9 +5112,53 @@ namespace DcsAtc
                         }
                     }
 
-                    // On-demand Fighter Control Ground Target Report (Channel C or addressing Fighter Control)
+                    // On-demand Fighter Control Target Smoke, Target/Arrival Flares, Vector Home & Ground Target Report
                     bool onGciChan = (_chC > 0 && Math.Abs(_lastSrsTxFreq - _chC) < 0.02) || low.Contains("fighter control");
-                    bool isWingmanCall = Regex.IsMatch(low, @"\b(two|wingman|number two|flight)\b");
+                    bool isWingmanCall = Regex.IsMatch(low, @"\b(two|2|three|3|four|4|wingman|number\s+(?:two|three|four|2|3|4)|element\s+lead|flight)\b");
+                    if (!isWingmanCall && (onGciChan || low.Contains("recon") || low.Contains("rover") || low.Contains("smoke")) &&
+                        Regex.IsMatch(low, @"\b(?:pop|drop|mark|request(?:ing)?|need|put)\s+(?:orange\s+|red\s+|target\s+)?smoke\b|\bsmoke\s+(?:on\s+)?(?:the\s+)?target\b|\bmark\s+(?:the\s+)?target\b"))
+                    {
+                        _lastVoiceCmdAt = DateTime.UtcNow;
+                        _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        HandleRequestTargetSmoke();
+                        continue;
+                    }
+                    // Request Target Flare ("request target flare", "flare near target", "pop a flare on target")
+                    if (!isWingmanCall && (onGciChan || low.Contains("recon") || low.Contains("target")) &&
+                        Regex.IsMatch(low, @"\b(?:target\s+flares?|target\s+flairs?|flares?\s+(?:on|near|at|over)\s+(?:the\s+)?target|flairs?\s+(?:on|near|at|over)\s+(?:the\s+)?target|(?:request(?:ing)?|pop|fire|need|send)\s+(?:a\s+)?(?:target\s+)?(?:flares?|flairs?)\s+(?:on|near|at|over)\s+(?:the\s+)?target)\b"))
+                    {
+                        _lastVoiceCmdAt = DateTime.UtcNow;
+                        _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        HandleRequestTargetFlare();
+                        continue;
+                    }
+                    // Request Arrival / Homing Flare ("request arrival flare", "request a flare", "homing flare", "flare at Azeville")
+                    if (!isWingmanCall &&
+                        Regex.IsMatch(low, @"\b(?:(?:request(?:ing)?|pop|fire|need|send(?:\s+up)?)\s+(?:a\s+)?(?:arrival\s+|homing\s+|landing\s+|airfield\s+|field\s+)?(?:flares?|flairs?)|(?:arrival|homing|landing|airfield)\s+(?:flares?|flairs?)|(?:flares?|flairs?)\s+(?:for|at|over)\s+(?:arrival|home|base|[a-z]{3,}))\b"))
+                    {
+                        _lastVoiceCmdAt = DateTime.UtcNow;
+                        _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        bool onTwCh = !onGciChan && !IsWingVoiceChannel(_lastSrsTxFreq);
+                        HandleRequestArrivalFlare(spoken, fromWheel: false, onTowerChannel: onTwCh);
+                        continue;
+                    }
+                    // Request Vector Home ("request vector home", "vector home", "steer home", "heading to arrival/base")
+                    if (!isWingmanCall && (onGciChan || Regex.IsMatch(low, @"\b(?:vector|vectors|steer|heading)\s+(?:home|to\s+(?:base|arrival|home))\b")) &&
+                        Regex.IsMatch(low, @"\b(?:(?:request(?:ing)?\s+)?vectors?\s+(?:home|to\s+(?:base|arrival|home))|steer\s+home|heading\s+(?:home|to\s+(?:base|arrival))|directions?\s+home|take\s+me\s+home|navigate\s+home)\b"))
+                    {
+                        _lastVoiceCmdAt = DateTime.UtcNow;
+                        _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressStockReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(3.5);
+                        HandleRequestVectorHome();
+                        continue;
+                    }
                     if (onGciChan && !isWingmanCall &&
                         Regex.IsMatch(low, @"\b(ground\s+(?:target|targets|report|picture|movement|forces|intel)|tank\s+movement|enemy\s+(?:tanks?|armor|convoy|vehicles?|flak|artillery|troops?|ships?|ground)|any\s+ground)\b"))
                     {
@@ -3363,26 +5169,44 @@ namespace DcsAtc
                         continue;
                     }
 
-                    // Wingman / Flight voice commands — strictly scoped to Channel C (Fighter Control) & Channel D (Flight)
-                    if (IsWingVoiceChannel(_lastSrsTxFreq) && Regex.IsMatch(low, @"\b(two|wingman|number two|flight)\b"))
+                    // Wingman / Flight voice commands — supports Two (1), Three (2), Four (3), and Flight (5)
+                    // Works on Channel C (shared 1944 Fighter Control + Flight channel) and Channel D (dedicated Flight)
+                    bool onChD = _chD > 0 && Math.Abs(_lastSrsTxFreq - _chD) < 0.02;
+                    bool hasTwo   = Regex.IsMatch(low, @"\b(two|2|wingman|number\s+(?:two|2))\b") ||
+                                    Regex.IsMatch(low, @"^\s*to\s+(?:engage|attack|rejoin|join|cover|form|return|rtb|finger|echelon|trail|jettison)\b");
+                    bool hasThree = Regex.IsMatch(low, @"\b(three|3|number\s+(?:three|3)|element\s+lead)\b");
+                    bool hasFour  = Regex.IsMatch(low, @"\b(four|4|number\s+(?:four|4))\b") ||
+                                    Regex.IsMatch(low, @"^\s*for\s+(?:engage|attack|rejoin|join|cover|form|return|rtb|finger|echelon|trail|jettison)\b");
+                    bool hasFlight = Regex.IsMatch(low, @"\b(flight|all|everyone)\b");
+                    bool hasWingAddressee = hasTwo || hasThree || hasFour || hasFlight;
+                    if (onChD || (IsWingVoiceChannel(_lastSrsTxFreq) && hasWingAddressee))
                     {
-                        string tgt = Regex.IsMatch(low, @"\bflight\b") ? "5" : "1";
                         string wingMsg = null;
+                        bool defaultFlight = false;
                         if (low.Contains("cover me")) wingMsg = "wMsgLeaderCoverMe";
-                        else if (low.Contains("rejoin") || low.Contains("join up") || low.Contains("form up")) wingMsg = "wMsgLeaderJoinUp";
+                        else if (low.Contains("rejoin") || low.Contains("join up") || low.Contains("form up")) { wingMsg = "wMsgLeaderJoinUp"; defaultFlight = true; }
                         else if (low.Contains("engage bandit") || low.Contains("attack bandit")) wingMsg = "wMsgLeaderEngageBandits";
                         else if (low.Contains("my target")) wingMsg = "wMsgLeaderEngageMyTarget";
                         else if (low.Contains("ground") || low.Contains("armor") || low.Contains("tank")) wingMsg = "wMsgLeaderEngageGroundTargets";
-                        else if (low.Contains("finger four")) wingMsg = "wMsgLeaderFingerFour";
-                        else if (low.Contains("echelon")) wingMsg = "wMsgLeaderEchelonRight";
-                        else if (low.Contains("trail")) wingMsg = "wMsgLeaderGoTrail";
-                        else if (low.Contains("return to base") || low.Contains("go home") || low.Contains("rtb")) wingMsg = "wMsgLeaderReturnToBase";
+                        else if (low.Contains("finger four")) { wingMsg = "wMsgLeaderFingerFour"; defaultFlight = true; }
+                        else if (low.Contains("echelon")) { wingMsg = "wMsgLeaderEchelonRight"; defaultFlight = true; }
+                        else if (low.Contains("trail")) { wingMsg = "wMsgLeaderGoTrail"; defaultFlight = true; }
+                        else if (low.Contains("return to base") || low.Contains("go home") || low.Contains("rtb")) { wingMsg = "wMsgLeaderReturnToBase"; defaultFlight = true; }
                         else if (low.Contains("jettison")) wingMsg = "wMsgLeaderJettisonWeapons";
 
                         if (wingMsg != null)
                         {
+                            // DCS radio menu recipient IDs: 1 = Wingman 2, 2 = Wingman 3, 3 = Wingman 4, 5 = Flight
+                            string tgt = hasFlight ? "5"
+                                       : hasFour   ? "3"
+                                       : hasThree  ? "2"
+                                       : hasTwo    ? "1"
+                                       : (defaultFlight ? "5" : "1");
+                            if (_lastSrsTxFreq >= 100.0 && _lastSrsTxFreq <= 400.0)
+                                WriteDcsWingFreq(_lastSrsTxFreq);
                             _lastVoiceCmdAt = DateTime.UtcNow;
                             _suppressSayAgainUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
+                            _suppressAwacsReplyUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
                             ExecuteWingPayload($"{tgt};{wingMsg}");
                             continue;
                         }
@@ -3709,6 +5533,7 @@ namespace DcsAtc
         private static DateTime _lastAutoGciCallUtc = DateTime.MinValue;
         private static DateTime _lastPilotGciReqUtc = DateTime.MinValue;
         private static DateTime _lastPilotDeclareUtc = DateTime.MinValue;
+        private static DateTime _mergedQuietUntilUtc = DateTime.MinValue;
 
         private static bool ShouldDropVerboseGciCall(string rawText)
         {
@@ -3727,28 +5552,52 @@ namespace DcsAtc
                 return true;
             }
 
-            // 2. Never throttle pilot-requested replies (Check In, Picture, Bogey Dope, Vector, Declare, Check Out)
+            // 2. Never throttle pilot-requested replies (Check In, Picture, Bogey Dope, Vector, Declare, Check Out, Smoke)
             bool isPilotReply = (now - _lastPilotGciReqUtc).TotalSeconds <= 6.0 ||
-                                Regex.IsMatch(rawText, @"\b(radar\s+contact|receiving\s+you|picture|copy\s+checking\s+out|bears\s+|clean|roger\s+mayday|copy\s+mayday)\b", RegexOptions.IgnoreCase);
+                                Regex.IsMatch(rawText, @"\b(radar\s+contact|receiving\s+you|picture|copy\s+checking\s+out|bears\s+|clean|roger\s+mayday|copy\s+mayday|clear\s+comms|resuming\s+normal|orange\s+smoke)\b", RegexOptions.IgnoreCase);
             if (isPilotReply)
             {
                 _lastAutoGciCallUtc = now;
                 return false;
             }
 
+            // Clear Comms mode: mute all unsolicited Fighter Control alerts until pilot calls again
+            if (_commsQuiet)
+                return true;
+
+            // When all coastal radars are destroyed, Observer Corps cannot plot distant radar BRAA threats
+            if (_wcActive && _wcRadarsTotal > 0 && _wcRadarsAlive == 0)
+            {
+                Match rdm = Regex.Match(rawText, @"\bBRAA\s+[a-z]+\s+[a-z]+\s+[a-z]+,\s*(\d+)\b", RegexOptions.IgnoreCase);
+                if (rdm.Success && int.TryParse(rdm.Groups[1].Value, out int dNm) && dNm > 12)
+                    return true;
+            }
+
             // 3. Throttle unsolicited Fighter Control auto-calls (threat / furball / pop-up) so busy battles don't flood Channel C!
-            //    Keep close-in threats (<= 8 NM or "merged") snappy at 10s; wider threats wait 25s.
+            //    In an ongoing close dogfight ("merged" / <= 4 NM), allow the initial callout then quiet repeat dogfight calls for 3 min.
             bool isAutoAlert = Regex.IsMatch(rawText, @"\b(threat|furball|merged|pop[\-\s]?up|new\s+group|new\s+formation)\b", RegexOptions.IgnoreCase);
             if (isAutoAlert)
             {
-                bool isClose = rawText.IndexOf("merged", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (!isClose)
+                // Never fire an unsolicited threat right on top of a manual "Request picture" / recent auto-call
+                if ((now - _lastAutoGciCallUtc).TotalSeconds < 20.0)
+                    return true;
+
+                bool isMerged = rawText.IndexOf("merged", StringComparison.OrdinalIgnoreCase) >= 0;
+                int rangeNm = 999;
+                Match rm = Regex.Match(rawText, @"\bBRAA\s+[a-z]+\s+[a-z]+\s+[a-z]+,\s*(\d+)\b", RegexOptions.IgnoreCase);
+                if (rm.Success && int.TryParse(rm.Groups[1].Value, out int parsedNm))
+                    rangeNm = parsedNm;
+
+                if (isMerged || rangeNm <= 4)
                 {
-                    Match rm = Regex.Match(rawText, @"\bBRAA\s+[a-z]+\s+[a-z]+\s+[a-z]+,\s*(\d+)\b", RegexOptions.IgnoreCase);
-                    if (rm.Success && int.TryParse(rm.Groups[1].Value, out int nm) && nm <= 8)
-                        isClose = true;
+                    if (now < _mergedQuietUntilUtc)
+                        return true;
+                    _mergedQuietUntilUtc = now.AddSeconds(180);
+                    _lastAutoGciCallUtc = now;
+                    return false;
                 }
-                double cooldown = isClose ? 10.0 : 25.0;
+
+                double cooldown = rangeNm <= 8 ? 25.0 : 60.0;
                 if ((now - _lastAutoGciCallUtc).TotalSeconds < cooldown)
                     return true;
                 _lastAutoGciCallUtc = now;
@@ -3907,6 +5756,35 @@ namespace DcsAtc
                     if (text.IndexOf("declare", StringComparison.OrdinalIgnoreCase) >= 0)
                         _lastPilotDeclareUtc = DateTime.UtcNow;
                 }
+                if (isPilot && (string.Equals(role, "Tower", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(role, "Ground", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(role, "Approach", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(role, "Departure", StringComparison.OrdinalIgnoreCase)))
+                {
+                    _lastPilotTowerReqUtc = DateTime.UtcNow;
+                }
+
+                // Clear Comms mode: mute unsolicited Tower / Approach / Departure / Ground traffic & vector chatter
+                if (!isPilot && _commsQuiet &&
+                    (string.Equals(role, "Tower", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(role, "Ground", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(role, "Approach", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(role, "Departure", StringComparison.OrdinalIgnoreCase)) &&
+                    (DateTime.UtcNow - _lastPilotTowerReqUtc).TotalSeconds > 8.0 &&
+                    text.IndexOf("mayday", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    DropTx(tx);
+                    return;
+                }
+
+                // Suppress modern AI wingman "guns." / "guns, guns" firing spam in 1944 WWII dogfights
+                // (keeps useful wingman calls: bandit destroyed, good chute, out of ammo, low fuel, defensive)
+                if (!isPilot && string.Equals(role, "Flight", StringComparison.OrdinalIgnoreCase) &&
+                    Regex.IsMatch(text, @"(?:,\s*guns(?:\s*,?\s*guns)*\.?\s*$|\bguns\s*,?\s*guns\b)", RegexOptions.IgnoreCase))
+                {
+                    DropTx(tx);
+                    return;
+                }
 
                 // Suppress modern UHF "on guard" AWACS broadcasts (1944 SCR-522 had no 243.0 Guard receiver!),
                 // suppress Fighter Control threat/merged handoffs while landing or on the ground,
@@ -3931,11 +5809,36 @@ namespace DcsAtc
                     }
                 }
 
-                // Suppress delayed stock Departure auto-calls ("airborne, N miles ... report leaving the control zone")
-                // after the pilot has already called "Runway clear" on takeoff, and suppress modern transponder "squawk" calls.
-                if (!isPilot && string.Equals(role, "Departure", StringComparison.OrdinalIgnoreCase))
+                // Suppress delayed stock Departure AND Approach VFR-exit / CRP vector nags ("fly heading ... to Omaha Beach")
+                // once "Clear of Traffic" has been called or Tower phase is Away, plus modern transponder "squawk" calls.
+                if (!isPilot && (string.Equals(role, "Departure", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(role, "Approach", StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (DateTime.UtcNow <= _departedUntilUtc)
+                    if (string.Equals(role, "Departure", StringComparison.OrdinalIgnoreCase) && DateTime.UtcNow <= _departedUntilUtc)
+                    {
+                        DropTx(tx);
+                        return;
+                    }
+                    bool awayFromPattern = _departedCalled || string.Equals(GetSoloActivePhaseName(GetActivePilot()), "Away", StringComparison.OrdinalIgnoreCase);
+                    if (awayFromPattern && (DateTime.UtcNow - _lastPilotTowerReqUtc).TotalSeconds > 6.0 &&
+                        Regex.IsMatch(text, @"\b(fly\s+heading\b.*\bmiles?\s+to\b|proceed\s+(?:direct\s+)?to\b.*\b(?:beach|point|crp)\b|report\s+(?:reaching|passing|over)\b|leaving\s+the\s+control\s+zone)\b", RegexOptions.IgnoreCase))
+                    {
+                        DropTx(tx);
+                        return;
+                    }
+                    // Suppress unsolicited modern Approach radar vectoring ("turn right heading 250, climb and maintain 2500,
+                    // reduce speed to 230, say airspeed, 16 miles to the hold") on 1944 visual WWII strips
+                    if (string.Equals(role, "Approach", StringComparison.OrdinalIgnoreCase) &&
+                        (DateTime.UtcNow - _lastPilotTowerReqUtc).TotalSeconds > 6.0 &&
+                        text.IndexOf("mayday", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        Regex.IsMatch(text, @"\b(turn\s+(?:left|right)\s+heading\b|reduce\s+speed\s+to\b|resume\s+normal\s+speed\b|say\s+airspeed\b|verify\s+altitude\b|(?:climb|descend)\s+and\s+maintain\b|\d+\s+miles?\s+to\s+the\s+hold\b|hold\s+(?:at|over|as\s+published)\b)\b", RegexOptions.IgnoreCase))
+                    {
+                        DropTx(tx);
+                        return;
+                    }
+                    // Drop repetitive radar "traffic no longer a factor" clearances (1944 visual VFR towers keep
+                    // runway/final spacing alerts & Inbound pattern traffic, without constant radar clear-of-traffic spam)
+                    if (Regex.IsMatch(text, @"\btraffic\s+(?:(?:is\s+)?no\s+longer|not)\s+a\s+factor\b", RegexOptions.IgnoreCase))
                     {
                         DropTx(tx);
                         return;
@@ -3948,12 +5851,12 @@ namespace DcsAtc
                     }
                 }
 
-                // Suppress modern FAA phone-number pilot deviations ("possible pilot deviation, advise ready to copy DSN..."),
-                // modern MSAW radar low-altitude alerts & altitude-monitoring nags ("check altitude, climb and maintain 2300 feet"),
-                // and conflicting stock landing nags when Warbirds has already cleared the pilot to land!
+                // Suppress modern FAA phone-number pilot deviations, MSAW low-altitude alerts, modern radar collision-avoidance
+                // Traffic Alerts (which nag every 15s on your own formation wingman!), and conflicting stock landing nags!
                 if (!isPilot)
                 {
-                    if (Regex.IsMatch(text, @"\b(possible\s+pilot\s+deviation|advise\s+ready\s+to\s+copy|advise\s+you\s+at\s+d\s*s\s*n|d\s*s\s*n\s+(?:three|one|two|four|five|six|seven|eight|nine|zero|\d)|low\s+altitude\s+alert|check\s+your\s+altitude\s+immediately|check\s+altitude,\s*(?:climb|descend|pattern\s+altitude)|terrain\s+alert|the\s+m\s*v\s*a\s+in\s+your\s+area|minimum\s+safe\s+altitude\s+in\s+your\s+area)\b", RegexOptions.IgnoreCase))
+                    if (Regex.IsMatch(text, @"\b(possible\s+pilot\s+deviation|advise\s+ready\s+to\s+copy|advise\s+you\s+at\s+d\s*s\s*n|d\s*s\s*n\s+(?:three|one|two|four|five|six|seven|eight|nine|zero|\d)|low\s+altitude\s+alert|check\s+your\s+altitude\s+immediately|check\s+altitude,\s*(?:climb|descend|pattern\s+altitude)|terrain\s+alert|the\s+m\s*v\s*a\s+in\s+your\s+area|minimum\s+safe\s+altitude\s+in\s+your\s+area)\b", RegexOptions.IgnoreCase) ||
+                        Regex.IsMatch(text, @"\btraffic\s+alert\b.*\b(?:advise\s+you\s+(?:turn|climb|descend)|immediately)\b|\btraffic\s+alert,\s*[^,]+,\s*\d+\s+o'?clock\b", RegexOptions.IgnoreCase))
                     {
                         DropTx(tx);
                         return;
@@ -4039,12 +5942,21 @@ namespace DcsAtc
             catch { }
         }
 
-        // Pure 1944 unshifted native Piper voices (zero robotic pitch-shift @0.95/@1.04; never overlaps PilotVoice en_US-joe-medium)
+        // Pure 1944 unshifted native Piper voices for USAAF Towers (British en_GB-alan-medium stays exclusively Fighter Control / GCI)
         private static readonly string[] NonPilotControllerVoices = new[]
         {
+            "en_US-ryan-high",
+            "en_US-hfc_male-medium",
             "en_US-ryan-medium",
+            "en_US-bryce-medium"
+        };
+
+        private static readonly string[] FriendlyPilotVoices = new[]
+        {
+            "en_US-hfc_male-medium",
             "en_US-bryce-medium",
-            "en_GB-alan-medium"
+            "en_US-ryan-high",
+            "en_US-ryan-medium"
         };
 
         private static readonly Dictionary<string, bool> _voiceModelExists = new(StringComparer.OrdinalIgnoreCase);
@@ -4133,9 +6045,9 @@ namespace DcsAtc
                 {
                     // Guarantee 100% distinct, natural unshifted voices across all 3 ATC stations every single flight:
                     //   - Fighter Control (Channel C / AWACS) -> en_GB-alan-medium (authentic 1944 Allied Fighter Direction / GCI!)
-                    //   - Home / Takeoff Tower (Channel A)    -> en_US-ryan-medium (USAAF Tower #1)
-                    //   - Arrival / Channel B Tower           -> en_US-bryce-medium (USAAF Tower #2)
-                    //   - Crew Chief                          -> en_US-bryce-medium
+                    //   - Home / Takeoff Tower (Channel A)    -> en_US-ryan-high (USAAF Tower #1)
+                    //   - Arrival / Channel B Tower           -> en_US-hfc_male-medium (USAAF Tower #2, smooth natural US male)
+                    //   - Crew Chief                          -> en_US-hfc_male-medium
                     string normSt = NormalizeStationName(station ?? "");
                     string normHome = NormalizeStationName(_boundHomeAf != null ? (_afNameField?.GetValue(_boundHomeAf) as string ?? "") : _crystalHomeName);
                     string normDest = NormalizeStationName(_boundDestAf != null ? (_afNameField?.GetValue(_boundDestAf) as string ?? "") : (_manualDestAf != null ? (_afNameField?.GetValue(_manualDestAf) as string ?? "") : _crystalDestName));
@@ -4148,24 +6060,25 @@ namespace DcsAtc
                     }
                     else if (string.Equals(normSt, "Crew Chief", StringComparison.OrdinalIgnoreCase))
                     {
-                        chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-bryce-medium", "en_US-ryan-medium");
+                        chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-hfc_male-medium", "en_US-ryan-medium", "en_US-bryce-medium");
                     }
                     else if (string.Equals(role, "Flight", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Keep AI Allied warbird flights on American USAAF voices so en_GB-alan-medium stays exclusively Fighter Control (GCI)!
+                        // Assign distinct natural American pilot voices across friendly flights & wingmen, with Stress disabled
+                        _txStressField?.SetValue(tx, false);
                         var usPool = new List<string>();
-                        foreach (string v in new[] { "en_US-ryan-medium", "en_US-bryce-medium" })
+                        foreach (string v in FriendlyPilotVoices)
                             if (!v.StartsWith(basePilotVoice, StringComparison.OrdinalIgnoreCase) && HasVoiceModel(v))
                                 usPool.Add(v);
                         chosen = usPool.Count > 0 ? usPool[(int)(StableStationHash(normSt) % (uint)usPool.Count)] : "en_US-ryan-medium";
                     }
                     else if (!string.IsNullOrEmpty(normHome) && normSt.StartsWith(normHome, StringComparison.OrdinalIgnoreCase))
                     {
-                        chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-ryan-medium", "en_US-bryce-medium", "en_GB-alan-medium");
+                        chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-ryan-high", "en_US-ryan-medium", "en_US-hfc_male-medium", "en_US-bryce-medium");
                     }
                     else if (!string.IsNullOrEmpty(normDest) && normSt.StartsWith(normDest, StringComparison.OrdinalIgnoreCase))
                     {
-                        chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-bryce-medium", "en_US-ryan-medium", "en_GB-alan-medium");
+                        chosen = PickFirstAvailableVoice(basePilotVoice, "en_US-hfc_male-medium", "en_US-ryan-high", "en_US-ryan-medium", "en_US-bryce-medium");
                     }
                     else
                     {
@@ -4355,6 +6268,7 @@ namespace DcsAtc
             {
                 while (true)
                 {
+                    try { WrapWheelSend(); } catch { }
                     try { SyncWheelAndDelegates(); } catch { }
                     Thread.Sleep(500);
                 }

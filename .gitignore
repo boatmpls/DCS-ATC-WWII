@@ -10,6 +10,7 @@ release/
 *.tmp
 .env
 .venv/
+GEMINI.md
 __pycache__/
 Thumbs.db
 desktop.ini

@@ -1,20 +1,26 @@
 ﻿# ============================================================================
-# Install-WarbirdsMod.ps1 — One-Click Installer & Updater for DCS-ATC Warbirds
+# Install-WarbirdsMod.ps1 — Standalone All-in-One Installer & Updater
+#   DCS-ATC Warbirds (1944 USAAF Edition)
+#   Powered by Iceman1991's DCS-ATC (now DCS Theatre Control)
 # ============================================================================
-# Run normally to install/re-apply (e.g. after a DCS-ATC update).
-# Run with -Uninstall to revert everything to 100% stock DCS-ATC.
+# Run normally to install or update (auto-downloads verified DCS-ATC v0.23.6-alpha
+# into its own side-by-side folder for first-time users, or updates an existing
+# v0.23.6-alpha Warbirds installation in place).
+# Run with -Uninstall to remove Warbirds files and shortcuts.
 # ============================================================================
-param([switch]$Uninstall)
+param(
+    [switch]$Uninstall,
+    [switch]$Force
+)
 $ErrorActionPreference = 'Stop'
 
-$Workspace = Split-Path -Parent $MyInvocation.MyCommand.Path
-$AtcDir    = "$env:LOCALAPPDATA\Programs\DCS-ATC"
-
-if (-not (Test-Path "$AtcDir\DcsAtc.exe")) {
-    Write-Host "ERROR: DCS-ATC not found at $AtcDir" -ForegroundColor Red
-    Write-Host "Please install stock DCS-ATC first from: https://github.com/Iceman1991/DCS-ATC-Release" -ForegroundColor Yellow
-    exit 1
-}
+$Workspace       = Split-Path -Parent $MyInvocation.MyCommand.Path
+$StandaloneDir   = "$env:LOCALAPPDATA\Programs\DCS-ATC-Warbirds"
+$LegacyDir       = "$env:LOCALAPPDATA\Programs\DCS-ATC"
+$PinnedAtcVer    = "0.23.6-alpha"
+$PinnedTags      = @("v0.23.6-alpha", "0.23.6-alpha")
+$UpstreamRepoApi = "https://api.github.com/repos/Iceman1991/DCS-ATC-Release/releases"
+$UpstreamWebUrl  = "https://github.com/Iceman1991/DCS-ATC-Release/releases?q=0.23.6-alpha"
 
 # Auto-detect Saved Games\DCS or Saved Games\DCS.openbeta
 $DcsSavedDir = "$env:USERPROFILE\Saved Games\DCS"
@@ -23,9 +29,171 @@ if (-not (Test-Path "$DcsSavedDir\Scripts\DcsAtc") -and (Test-Path "$env:USERPRO
 }
 $ScriptsDir = "$DcsSavedDir\Scripts\DcsAtc"
 
-Write-Host "=== DCS-ATC Warbirds Mod Installer ===" -ForegroundColor Cyan
-Write-Host "DCS-ATC:    $AtcDir" -ForegroundColor DarkGray
-Write-Host "DCS Saved:  $DcsSavedDir" -ForegroundColor DarkGray
+function Test-IsModernOfficialDir([string]$Dir) {
+    if (-not (Test-Path $Dir)) { return $false }
+    if (Test-Path "$Dir\DcsTheatreControl.exe") { return $true }
+    $verFile = "$ScriptsDir\DcsAtcVersion.txt"
+    if ((Test-Path $verFile) -and ($Dir -eq $LegacyDir) -and -not (Test-Path "$Dir\DcsAtcWarbirds.dll")) {
+        $v = (Get-Content $verFile -Raw).Trim()
+        if ($v -match '^(\d+)\.(\d+)' -and (([int]$Matches[1] -gt 0) -or ([int]$Matches[2] -ge 90))) {
+            return $true
+        }
+    }
+    return $false
+}
+
+# Pick target directory:
+# 1. Existing standalone folder (%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds)
+# 2. Existing v0.23.x folder (%LOCALAPPDATA%\Programs\DCS-ATC) — seamless upgrade for existing users
+# 3. Fresh standalone folder (%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds) — zero collision with official DCS Theatre Control!
+$AtcDir = $StandaloneDir
+if (Test-Path "$StandaloneDir\DcsAtc.exe") {
+    $AtcDir = $StandaloneDir
+} elseif ((Test-Path "$LegacyDir\DcsAtc.exe") -and -not (Test-IsModernOfficialDir $LegacyDir)) {
+    $AtcDir = $LegacyDir
+} else {
+    $AtcDir = $StandaloneDir
+}
+
+function Install-BaseDcsAtc([string]$TargetDir) {
+    Write-Host ""
+    Write-Host "Setting up standalone DCS-ATC Warbirds engine (DCS-ATC v$PinnedAtcVer by Iceman1991)..." -ForegroundColor Cyan
+    Write-Host "Install folder: $TargetDir" -ForegroundColor DarkGray
+
+    # 1. Check for a local offline installer placed next to Install.bat
+    $localExe = Get-ChildItem -Path $Workspace -Filter "DCS-ATC*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($localExe) {
+        Write-Host "Found local installer: $($localExe.Name)" -ForegroundColor Cyan
+        Write-Host "Launching Setup (defaults to $TargetDir) — complete the prompt, then Warbirds will configure automatically..." -ForegroundColor Green
+        Start-Process -FilePath $localExe.FullName -ArgumentList "/DIR=`"$TargetDir`"" -Wait
+        return (Test-Path "$TargetDir\DcsAtc.exe") -or ((Test-Path "$LegacyDir\DcsAtc.exe") -and -not (Test-IsModernOfficialDir $LegacyDir))
+    }
+
+    # 2. 1-click download of the verified v0.23.6-alpha engine from Iceman1991's GitHub Release
+    $ans = Read-Host "Download and install the verified DCS-ATC v$PinnedAtcVer engine from Iceman1991's GitHub now? [Y/n]"
+    if ($ans -and $ans.Trim() -match '^[Nn]') {
+        Write-Host "Cancelled. You can download DCS-ATC v$PinnedAtcVer manually from: $UpstreamWebUrl" -ForegroundColor Yellow
+        return $false
+    }
+
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $headers = @{ 'User-Agent' = 'DCS-ATC-Warbirds-Installer' }
+        $rel = $null
+        foreach ($tag in $PinnedTags) {
+            try {
+                $rel = Invoke-RestMethod -Uri "$UpstreamRepoApi/tags/$tag" -Headers $headers -TimeoutSec 20
+                if ($rel) { break }
+            } catch { }
+        }
+        if (-not $rel) {
+            $allRels = Invoke-RestMethod -Uri "${UpstreamRepoApi}?per_page=100" -Headers $headers -TimeoutSec 20
+            $rel = $allRels | Where-Object { $_.tag_name -like "*$PinnedAtcVer*" -or $_.name -like "*$PinnedAtcVer*" } | Select-Object -First 1
+        }
+        if (-not $rel -or -not $rel.assets) {
+            throw "Release $PinnedAtcVer not found on GitHub."
+        }
+
+        # Prefer full Setup .exe or full DCS-ATC.zip (NEVER the Update-only package!)
+        $asset = $rel.assets | Where-Object { $_.name -match 'Setup.*\.exe$' -and $_.name -notmatch 'Update' } | Select-Object -First 1
+        if (-not $asset) {
+            $asset = $rel.assets | Where-Object { $_.name -match '^DCS-ATC\.zip$' } | Select-Object -First 1
+        }
+        if (-not $asset) {
+            $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' -and $_.name -notmatch 'Update' } | Select-Object -First 1
+        }
+        if (-not $asset) {
+            throw "No full installer asset found in release $($rel.tag_name)."
+        }
+
+        $dlPath = Join-Path $env:TEMP $asset.name
+        Write-Host "Downloading $($asset.name) ($([Math]::Round($asset.size / 1MB, 1)) MB) from GitHub..." -ForegroundColor Cyan
+        $curlExe = "$env:SystemRoot\System32\curl.exe"
+        if (Test-Path $curlExe) {
+            & $curlExe -fL --progress-bar -A "DCS-ATC-Warbirds-Installer" -o $dlPath $asset.browser_download_url
+            if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit code $LASTEXITCODE)." }
+        } else {
+            $prevProg = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $dlPath -Headers $headers -UseBasicParsing
+            } finally {
+                $ProgressPreference = $prevProg
+            }
+        }
+
+        if ($asset.name -match '\.exe$') {
+            Write-Host "Running $($asset.name) (folder: $TargetDir) — finish the setup wizard, then Warbirds will configure automatically..." -ForegroundColor Green
+            Start-Process -FilePath $dlPath -ArgumentList "/DIR=`"$TargetDir`"" -Wait
+        } elseif ($asset.name -match '\.zip$') {
+            $stageDir = Join-Path $env:TEMP "DCS-ATC-v$PinnedAtcVer-Stage"
+            if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+            Write-Host "Extracting $($asset.name) (please wait)..." -ForegroundColor Cyan
+            $prevExpProg = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Expand-Archive -Path $dlPath -DestinationPath $stageDir -Force
+            } finally {
+                $ProgressPreference = $prevExpProg
+            }
+
+            $setupExe = Get-ChildItem -Path $stageDir -Recurse -Filter "*Setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($setupExe) {
+                Write-Host "Launching $($setupExe.Name) (folder: $TargetDir) — finish the setup wizard, then Warbirds will configure automatically..." -ForegroundColor Green
+                Start-Process -FilePath $setupExe.FullName -ArgumentList "/DIR=`"$TargetDir`"" -Wait
+            } elseif (Test-Path "$stageDir\DcsAtc.exe") {
+                New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+                Copy-Item "$stageDir\*" $TargetDir -Recurse -Force
+            } else {
+                throw "Unexpected archive layout in $($asset.name) (no Setup.exe or DcsAtc.exe found)."
+            }
+            Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item $dlPath -Force -ErrorAction SilentlyContinue
+        return (Test-Path "$TargetDir\DcsAtc.exe") -or ((Test-Path "$LegacyDir\DcsAtc.exe") -and -not (Test-IsModernOfficialDir $LegacyDir))
+    } catch {
+        Write-Host "Could not auto-download DCS-ATC v${PinnedAtcVer}: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "Manual fallback: download DCS-ATC v$PinnedAtcVer from $UpstreamWebUrl" -ForegroundColor Yellow
+        Write-Host "(Or drop the DCS-ATC Setup .exe next to Install.bat and run Install.bat again.)" -ForegroundColor DarkGray
+        return $false
+    }
+}
+
+if (-not (Test-Path "$AtcDir\DcsAtc.exe")) {
+    if ($Uninstall) {
+        Write-Host "DCS-ATC Warbirds not found at $AtcDir — nothing to uninstall." -ForegroundColor Yellow
+        exit 0
+    }
+    if (-not (Install-BaseDcsAtc $AtcDir)) {
+        exit 1
+    }
+    if (-not (Test-Path "$AtcDir\DcsAtc.exe") -and (Test-Path "$LegacyDir\DcsAtc.exe") -and -not (Test-IsModernOfficialDir $LegacyDir)) {
+        $AtcDir = $LegacyDir
+    }
+}
+
+# Re-check Saved Games path after fresh install
+if (-not (Test-Path "$DcsSavedDir\Scripts\DcsAtc") -and (Test-Path "$env:USERPROFILE\Saved Games\DCS.openbeta\Scripts\DcsAtc")) {
+    $DcsSavedDir = "$env:USERPROFILE\Saved Games\DCS.openbeta"
+    $ScriptsDir  = "$DcsSavedDir\Scripts\DcsAtc"
+}
+
+# Safety guard: never overwrite an official DCS Theatre Control v0.90+ / 1.0+ installation
+if (-not $Uninstall -and -not $Force -and (Test-IsModernOfficialDir $AtcDir)) {
+    Write-Host ""
+    Write-Host "WARNING: Detected official DCS Theatre Control / DCS-ATC v0.90+ in $AtcDir." -ForegroundColor Yellow
+    Write-Host "This standalone WWII edition is built for DCS-ATC v$PinnedAtcVer and should not overwrite official v0.90+." -ForegroundColor Yellow
+    $cont = Read-Host "Continue anyway? [y/N] (Recommended: press Enter to cancel)"
+    if ($cont -notmatch '^[Yy]') {
+        Write-Host "Cancelled — your official installation was not modified." -ForegroundColor Green
+        exit 0
+    }
+}
+
+Write-Host "=== DCS-ATC Warbirds (1944 USAAF Edition) ===" -ForegroundColor Cyan
+Write-Host "Powered by Iceman1991's DCS-ATC (now DCS Theatre Control)" -ForegroundColor DarkGray
+Write-Host "Install Dir: $AtcDir" -ForegroundColor DarkGray
+Write-Host "DCS Saved:   $DcsSavedDir" -ForegroundColor DarkGray
 
 # Stop DcsAtc.exe if running so files can be updated cleanly
 Stop-Process -Name "DcsAtc" -Force -ErrorAction SilentlyContinue
@@ -69,6 +237,14 @@ if (Test-Path $CfgPath) {
         Write-Host "Enabled DebugLog in $CfgPath (required for hands-free Warbirds voice commands)" -ForegroundColor Green
     }
 
+    # Disable upstream UpdateCheck so standalone WWII users are never nagged to overwrite their pinned v0.23.6-alpha engine
+    if (-not $Uninstall -and $cfgNew -match '"UpdateCheck":\s*true') {
+        $cfgNew = [regex]::Replace($cfgNew, '"UpdateCheck":\s*true', '"UpdateCheck": false')
+        Write-Host "Disabled upstream UpdateCheck in $CfgPath (keeps standalone Warbirds engine pinned)" -ForegroundColor Green
+    } elseif ($Uninstall -and $cfgNew -match '"UpdateCheck":\s*false') {
+        $cfgNew = [regex]::Replace($cfgNew, '"UpdateCheck":\s*false', '"UpdateCheck": true')
+    }
+
     if ($cfgNew -ne $cfg) {
         [IO.File]::WriteAllText($CfgPath, $cfgNew)
         Write-Host "Updated $CfgPath" -ForegroundColor Green
@@ -110,7 +286,7 @@ if (Test-Path $MissionLua) {
 if ($Uninstall) {
     if (Test-Path $WarbirdsLua) { Remove-Item $WarbirdsLua -Force; Write-Host "Removed $WarbirdsLua" }
     Write-Host "Restored stock DcsAtcMission.lua." -ForegroundColor Yellow
-} else {
+} elseif (Test-Path $MissionLua) {
     Copy-Item "$Workspace\DcsAtcWarbirds.lua" $WarbirdsLua -Force
     Write-Host "Installed $WarbirdsLua" -ForegroundColor Green
 
@@ -133,12 +309,22 @@ if ($Uninstall) {
                                 '      if gci then D[#D + 1] = "R;" .. side end' + "`n" + '    end' + "`n" + '    if DCSATC_WARBIRDS_GCI then DCSATC_WARBIRDS_GCI(D, clean) end')
     }
 
+    $oldGunsLine = '      if isAi(u) then evt(string.format("X;guns;%s;%s;%d;%s;%s", uname(u), gname(u), u:getCoalition(), uname(t), air(t) and "air" or "ground")) end'
+    $newGunsLine = '      if isAi(u) and not (DCSATC_WARBIRDS_SKIP_GUNS and DCSATC_WARBIRDS_SKIP_GUNS()) then evt(string.format("X;guns;%s;%s;%d;%s;%s", uname(u), gname(u), u:getCoalition(), uname(t), air(t) and "air" or "ground")) end'
+    if ($mText.Contains($oldGunsLine)) {
+        $mText = $mText.Replace($oldGunsLine, $newGunsLine)
+    }
+
     $loaderLine = 'pcall(function() local f = lfs.writedir() .. "Scripts\\DcsAtc\\DcsAtcWarbirds.lua" if lfs.attributes(f) then dofile(f) end end)   -- DCS-ATC Warbirds'
     if (-not $mText.Contains('DcsAtcWarbirds.lua')) {
         $mText = $mText.TrimEnd() + "`r`n`r`n" + $loaderLine + "`r`n"
     }
     [IO.File]::WriteAllText($MissionLua, $mText)
-    Write-Host "Hooked $MissionLua (Weather + 1944 Coastal GCI Radar hooks -> DcsAtcWarbirds.lua)" -ForegroundColor Green
+    Write-Host "Hooked $MissionLua (Weather + 1944 Coastal GCI Radar + WWII Guns-Spam Guard -> DcsAtcWarbirds.lua)" -ForegroundColor Green
+} else {
+    New-Item -ItemType Directory -Path $ScriptsDir -Force | Out-Null
+    Copy-Item "$Workspace\DcsAtcWarbirds.lua" $WarbirdsLua -Force
+    Write-Host "Note: $MissionLua not yet created. Launch DCS-ATC Warbirds once, then re-run Install.bat to finish hooking Lua." -ForegroundColor Yellow
 }
 
 # 4b. Install DcsAtcWarbirdsWing.lua (1944 USAAF Ground Crew / Crew Chief menu-free dispatcher)
@@ -317,4 +503,43 @@ if (Test-Path $FfmpegDir) {
     Remove-Item "$AtcDir\tmp\cache\*.mp3", "$AtcDir\tmp\atis-*.mp3" -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host "=== Done! ===" -ForegroundColor Cyan
+# 8. Desktop Shortcuts (DCS-ATC Warbirds & DCS-ATC Warbirds Settings) + Custom 1944 Icon
+$DesktopDir = [Environment]::GetFolderPath('Desktop')
+$LnkMain    = Join-Path $DesktopDir "DCS-ATC Warbirds.lnk"
+$LnkSet     = Join-Path $DesktopDir "DCS-ATC Warbirds Settings.lnk"
+$IconSrc    = "$Workspace\warbirds.ico"
+$IconDst    = "$AtcDir\warbirds.ico"
+
+if ($Uninstall) {
+    Remove-Item $LnkMain, $LnkSet, $IconDst -Force -ErrorAction SilentlyContinue
+} else {
+    if (Test-Path $IconSrc) {
+        Copy-Item $IconSrc $IconDst -Force
+    }
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $s1 = $wsh.CreateShortcut($LnkMain)
+        $s1.TargetPath = "$AtcDir\DcsAtc.exe"
+        $s1.WorkingDirectory = $AtcDir
+        $s1.Description = "DCS-ATC Warbirds (1944 USAAF Edition)"
+        if (Test-Path $IconDst) { $s1.IconLocation = "$IconDst,0" }
+        $s1.Save()
+
+        $s2 = $wsh.CreateShortcut($LnkSet)
+        $s2.TargetPath = "$AtcDir\DcsAtc.exe"
+        $s2.Arguments = "--settings"
+        $s2.WorkingDirectory = $AtcDir
+        $s2.Description = "DCS-ATC Warbirds Settings"
+        if (Test-Path $IconDst) { $s2.IconLocation = "$IconDst,0" }
+        $s2.Save()
+        Write-Host "Created Desktop shortcuts with 1944 USAAF icon -> DCS-ATC Warbirds & DCS-ATC Warbirds Settings" -ForegroundColor Green
+    } catch { }
+}
+
+if (-not $Uninstall -and (Test-Path "$DcsSavedDir\Scripts\Hooks\DcsTheatreControlHook.lua")) {
+    Write-Host ""
+    Write-Host "NOTE: Official DCS Theatre Control hook detected in Saved Games\DCS\Scripts\Hooks\." -ForegroundColor Yellow
+    Write-Host "Do not run DCS Theatre Control and DCS-ATC Warbirds simultaneously in the same DCS session." -ForegroundColor Yellow
+}
+
+Write-Host "=== Done! Launch 'DCS-ATC Warbirds' from your Desktop (or start DCS to auto-launch). ===" -ForegroundColor Cyan

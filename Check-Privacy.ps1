@@ -34,7 +34,7 @@ $files = Get-ChildItem -Path $Root -Recurse -File | Where-Object {
     $rel = $_.FullName.Substring($Root.Length).TrimStart('\', '/')
     $top = ($rel -split '[\\/]')[0]
     if ($SkipDirs -contains $top) { return $false }
-    if ($_.Name -eq 'Check-Privacy.ps1') { return $false }
+    if ($_.Name -eq 'Check-Privacy.ps1' -or $_.Name -eq 'GEMINI.md') { return $false }
     return ($TextExts -contains $_.Extension.ToLowerInvariant()) -or ($_.Name -eq '.gitignore')
 }
 

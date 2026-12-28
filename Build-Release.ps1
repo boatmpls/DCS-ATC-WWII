@@ -2,7 +2,7 @@
 # Build-Release.ps1 — Build DcsAtcWarbirds.dll & Package GitHub Release ZIP
 # ============================================================================
 param(
-    [string]$Version = "v1.0.1",
+    [string]$Version = "v1.1.0",
     [string[]]$ExtraPrivacyTerms = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -50,6 +50,7 @@ $requiredFiles = @(
     'DcsAtcWarbirds.lua',
     'DcsAtcWarbirdsWing.lua',
     'FfmpegWarbirds.exe',
+    'warbirds.ico',
     'charts-warbirds.jsonc',
     'Warbirds_Pilot_Manual_1944.html',
     'README.md',

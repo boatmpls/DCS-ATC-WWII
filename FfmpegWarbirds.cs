@@ -18,12 +18,12 @@ using System.Text.RegularExpressions;
 internal static class Program
 {
     private const string WwiiTail =
-        "aresample=48000,volume=8dB,asoftclip=type=tanh,highpass=f=420,lowpass=f=2350," +
-        "tremolo=f=6.5:d=0.28,acompressor=threshold=0.125:ratio=3.5:makeup=1.4,volume=-3dB[v];" +
-        "anoisesrc=r=48000:c=pink:a=0.022,highpass=f=420,lowpass=f=2350[n];" +
+        "aresample=48000,volume=2dB,asoftclip=type=tanh,highpass=f=300,lowpass=f=3200," +
+        "acompressor=threshold=0.18:ratio=2.5:makeup=1.2,volume=-2dB[v];" +
+        "anoisesrc=r=48000:c=pink:a=0.012,highpass=f=350,lowpass=f=2800[n];" +
         "[v][n]amix=inputs=2:duration=first:normalize=0[m];" +
-        "anoisesrc=r=48000:c=pink:a=0.055:d=0.12,highpass=f=500,lowpass=f=2500,afade=t=out:d=0.12[sq];" +
-        "[m][sq]concat=n=2:v=0:a=1,alimiter=limit=0.5:level=disabled[out]";
+        "anoisesrc=r=48000:c=pink:a=0.035:d=0.10,highpass=f=450,lowpass=f=2600,afade=t=out:d=0.10[sq];" +
+        "[m][sq]concat=n=2:v=0:a=1,alimiter=limit=0.6:level=disabled[out]";
 
     private static int Main(string[] args)
     {

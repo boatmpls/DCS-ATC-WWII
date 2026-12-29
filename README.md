@@ -13,7 +13,8 @@
 An authentic **1944 WWII USAAF radio & ATC suite** for **Normandy 2.0**, **The Channel**, and **Marianas WWII** — bringing 4-button SCR-522 Crystal-Sync, an ultra-lean 6-slice WWII radial wheel, authentic USAAF phraseology, 2-step/1-step Inbound & Landing with live local pattern traffic, ground-radar Fighter Control (GCI), runway caravan Very pistol flares (including automatic short-final confirming flares and on-demand homing/target flares), menu-free Crew Chief & Wingman orders, vacuum-tube radio audio, and vintage illustrated cockpit kneeboards.
 
 - **All-in-One 1-Click Setup:** Never used DCS-ATC before? Just download the latest ZIP and double-click **`Install.bat`** — it installs everything automatically into its own folder (`%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds`), disables upstream update nags, and creates Desktop shortcuts (**DCS-ATC Warbirds** & **DCS-ATC Warbirds Settings**).
-- **100% Modern-Jet & Side-by-Side Safe:** Activates automatically only on WWII maps or in WWII warbirds, and installs cleanly alongside official *DCS Theatre Control*.
+- **100% Modern-Jet & Separate-Folder Safe:** Activates automatically only on WWII maps or in WWII warbirds, and installs in its own folder without overwriting official *DCS Theatre Control* *(if you keep both installed, only leave one active at a time via Settings → Modules → active)*.
+- **Bulletproof 1944 Settings Window (Zero-Flash):** Cleanly hides modern-jet-only and conflicting options (`UPDATE`, `Frequencies`, `VOICE PER STATION`, `ATIS`, `Random NOTAMs`, `Watch airspace`, `Bullseye`, `Mode 4 Transponder`, and modern modules) and renames `AWACS` → **Fighter Control**.
 - **100% Multiplayer IC-Safe:** Never modifies core DCS World installation files.
 - **Includes the 5-Page 1944 Illustrated Pilot's Handbook:** Open [Warbirds_Pilot_Manual_1944.html](Warbirds_Pilot_Manual_1944.html) in any browser (and click **Print / Save as PDF**).
 
@@ -51,7 +52,7 @@ An authentic **1944 WWII USAAF radio & ATC suite** for **Normandy 2.0**, **The C
 ## What It Adds
 
 - **1944 SCR-522 Crystal-Sync (Zero Mission Editor Needed):** Automatically reads your warbird's cockpit **A / B / C / D** buttons on spawn and gives each crystal exclusive ownership (shifting conflicting stock map frequencies automatically) — no SRS frequency dialing and no Mission Editor spoilers.
-- **Ultra-Lean 6-Slice Radial Wheel (Native DCS-ATC Renderer):** Uses stock DCS-ATC's crisp native VR & desktop radial wheel (zero flash, familiar for modern-jet pilots) reorganized into 6 clean WWII slices: all airfield ops live in one smart **`Tower`** slice (**4 Ground / 5 Airborne**, auto-filtered by phase), plus **`Crew Chief`** (6), **`Flight / Wingman`** (7), **`Fighter Control`** (6, including on-demand **Ground Target Reports**), **`Mayday / Emergency`** (3), and **`General`** (7, including a full-map A–Z Arrival Picker and spoken/banner **`Show Radio Crystals`**).
+- **Ultra-Lean 6-Slice Radial Wheel (Native DCS-ATC Renderer):** Uses stock DCS-ATC's crisp native VR & desktop radial wheel (zero flash, familiar for modern-jet pilots) reorganized into 6 clean WWII slices: all airfield ops live in one smart **`Tower`** slice (auto-filtered by Ground / Airborne phase, including **Clear Comms**), plus **`Crew Chief`**, **`Flight / Wingman`**, **`Fighter Control`** (Check In, Picture, Bandit Dope, **Request Vector Home**, **Ground Target Report**, **Target Smoke / Target Flare / Arrival Flare**, Nearest Field, **Clear Comms**), **`Mayday / Emergency`**, and **`General`** (including a full-map A–Z Arrival Picker and spoken/banner **`Show Radio Crystals`**).
 - **2-Step or 1-Step Inbound & Landing with Live Pattern Traffic & Confirming Flares:**
   - Call **`Inbound`** further out (> 4 NM) for heading, distance, active runway, pattern hand & altitude (`1,100 ft`), wind in MPH, inHg altimeter, and **live local airfield pattern traffic** within 6 NM (*"Pattern is clear"* or *"Caution, one aircraft in the pattern, 2 miles north of the field"*).
   - When close/in sight, call **`Request Permission to Land`** for a crisp clearance and **2 green Very flares** — or skip straight to **`Request Permission to Land`** for everything in one shot!
@@ -73,8 +74,8 @@ Forgot what's on each channel mid-flight? Key SRS PTT and say **"Check crystals"
 | :--- | :--- | :--- |
 | **Channel A** | **Takeoff / Home Tower** | **Automatic** on spawn. Dedicated strictly to Takeoff Tower & departure calls. |
 | **Channel B** | **Arrival / Landing Tower** | **Say:** *"Channel B Azeville"* *(Wheel: `General → Set Arrival (Ch B)` for all map airfields)*. **Auto-locks to nearest friendly field on Mayday!** |
-| **Channel C** | **Fighter Control (GCI) + Wingmen** | **Automatic** 250 NM ground radar (tracks airborne hostile planes). Also accepts *"Two / Flight"* wingman voice calls mid-fight! |
-| **Channel D** | **Dedicated Flight / Wingmen** | Quiet flight voice channel strictly for *"Two, ..."* and *"Flight, ..."* orders — zero Tower or GCI interruption. |
+| **Channel C** | **Fighter Control (GCI) + Wingmen** | **Automatic** 250 NM ground radar (airborne hostiles, flares & Vector Home). AI wingmen auto-sync here so you hear real DCS replies to *"Two / Three / Four / Flight"* calls! |
+| **Channel D** | **Dedicated Flight / Wingmen** | Quiet flight channel for *"Two / Three / Four / Flight"* orders (wingmen auto-sync here too) — zero Tower or GCI interruption. |
 
 ---
 
@@ -105,9 +106,11 @@ Forgot what's on each channel mid-flight? Key SRS PTT and say **"Check crystals"
 
 ## Quick Troubleshooting
 
-- **Voice not going through?** Open **SRS Client → Audio**, select your microphone explicitly (instead of Windows Default), and test with **Preview Audio** to confirm green mic bars. *(Keep `DebugLog: true` enabled in DCS-ATC Settings — hands-free Warbirds voice commands read it.)*
-- **Flying huge furballs in VR?** The mod automatically runs DCS-ATC, Piper TTS, and FFmpeg at `BelowNormal` CPU priority; if you want even less background radio chatter in dense AI battles, you can optionally toggle **AI Chatter** or **F10 Drawings** off in DCS-ATC Settings.
-- **Bind a HOTAS / button-box button to open the Radial Wheel:** Set `WheelJoystick` and `WheelButton` (1-based) in `%LOCALAPPDATA%\Programs\DCS-ATC\config.jsonc` (`DcsAtc.exe --buttons` prints your button numbers), then restart `DcsAtc.exe`.
+- **SRS stuck on `INTERCOM` (`*`) after cold start or `RAlt+J`?** In **SRS → Controls**, bind your PTT button to **Select Radio 1** with *"Radio Switch works as PTT"* enabled so every press snaps straight to Radio 1.
+- **Voice not going through?** Open **SRS Client → Audio**, select your microphone explicitly (instead of Windows Default), and test with **Preview Audio** to confirm green mic bars. *(Keep `DebugLog: true` enabled in DCS-ATC Warbirds Settings → Advanced — hands-free Warbirds voice commands read it.)*
+- **Flying huge furballs in VR?** The mod automatically runs DCS-ATC, Piper TTS, and FFmpeg at `BelowNormal` CPU priority; if you want even less background radio chatter in dense AI battles, toggle **Hear AI traffic** or **F10 Drawings** in **DCS-ATC Warbirds Settings**.
+- **Bind a HOTAS / button-box button to open the Radial Wheel:** Open **DCS-ATC Warbirds Settings** from your Desktop → **Keys & radio wheel → Set keys…** *(or edit `WheelJoystick` / `WheelButton` directly in `%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds\config.jsonc`)*.
+- **Also have official *DCS Theatre Control* installed?** Both live safely in separate folders, but only run **one active at a time** — untick **`DCS-ATC active`** (under **Settings → Modules**) in whichever one you aren't flying so both don't launch together in DCS.
 
 ---
 
@@ -116,13 +119,13 @@ Forgot what's on each channel mid-flight? Key SRS PTT and say **"Check crystals"
 Requires the **.NET 8 SDK** on Windows:
 
 ```powershell
-# Run privacy scan, compile DcsAtcWarbirds.dll (Release), and package release/DCS-ATC-Warbirds-v1.0.zip
-.\Build-Release.ps1
+# Run privacy scan, compile DcsAtcWarbirds.dll (Release), and package release/DCS-ATC-Warbirds-v1.1.0.zip
+.\Build-Release.ps1 -Version "v1.1.0"
 ```
 
 ---
 
 ## Credits & License
 
-Built as an unofficial WWII addon for [**DCS-ATC**](https://github.com/Iceman1991/DCS-ATC-Release) by **Iceman1991**.  
+Standalone WWII edition powered by [**DCS-ATC**](https://github.com/Iceman1991/DCS-ATC-Release) (now **DCS Theatre Control**) by **Iceman1991**.  
 See [CREDITS.md](CREDITS.md) for full acknowledgments and [LICENSE](LICENSE) (GNU GPL v3.0).

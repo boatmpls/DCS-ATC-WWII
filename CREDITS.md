@@ -1,6 +1,6 @@
 # Credits & Acknowledgments
 
-**DCS-ATC Warbirds Mod** is an independent, community-made WWII conversion addon. None of this would exist without the incredible open-source projects and community authors below:
+**DCS-ATC Warbirds (1944 USAAF Edition)** is an independent, community-made standalone WWII edition. None of this would exist without the incredible open-source projects and community authors below:
 
 ---
 

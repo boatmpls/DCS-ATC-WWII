@@ -53,6 +53,7 @@ $requiredFiles = @(
     'warbirds.ico',
     'charts-warbirds.jsonc',
     'Warbirds_Pilot_Manual_1944.html',
+    'Warbirds_Pilot_Manual_1944.pdf',
     'README.md',
     'CREDITS.md',
     'LICENSE'

@@ -1,68 +1,91 @@
-# DCS-ATC Warbirds (1944 USAAF Edition)
+<p align="center"><img src="manual-art/warbirds_icon.png" width="128" alt="DCS-ATC Warbirds"></p>
 
-**Standalone All-in-One WWII Radio & ATC Package for DCS World**  
-*Powered by **Iceman1991's DCS-ATC** (now [**DCS Theatre Control**](https://github.com/Iceman1991/DCS-ATC-Release)) — huge credit & thanks to Iceman1991!*
-
-> **Note:** Looking for modern jet ATC or Iceman1991's official built-in Warbirds mode? Check out [**DCS Theatre Control**](https://github.com/Iceman1991/DCS-ATC-Release).  
-> **DCS-ATC Warbirds (1944 USAAF Edition)** is a dedicated, actively maintained **WWII-first standalone build** (Normandy 2.0, The Channel, Marianas WWII) with menu-free **Crew Chief**, **Request Vector Home**, **Target Smoke & Target/Arrival Homing Flares**, full **`Two / Three / Four / Flight`** wingman radio sync on Channel C, **Warclock 1944** dynamic campaign integration, and the **5-Page 1944 Illustrated Pilot's Handbook** ([Warbirds_Pilot_Manual_1944.html](Warbirds_Pilot_Manual_1944.html)).
+<h1 align="center">DCS-ATC Warbirds (1944 USAAF Edition)</h1>
+<p align="center"><b>A standalone 1944 WWII radio, ATC &amp; Fighter Control suite for DCS World — Normandy 2.0, The Channel &amp; Marianas WWII.</b><br>
+Powered by <a href="https://github.com/Iceman1991/DCS-ATC-Release">Iceman1991's DCS-ATC / DCS Theatre Control</a> (GPL-3.0).<br>
+<em>v1.1.0 Standalone All-in-One Release — feedback and bug reports welcome!</em></p>
 
 <p align="center">
-  <img src="manual-art/manual_cover_pilot.jpg" alt="1944 USAAF Pilot pressing SCR-522 radio buttons" width="460">
+  <a href="https://github.com/boatmpls/DCS-ATC-Warbirds/releases/latest"><b>⬇ Download Latest Release</b></a> &nbsp;·&nbsp;
+  <a href="Warbirds_Pilot_Manual_1944.pdf"><b>📖 5-Page 1944 Pilot's Handbook (PDF)</b></a> &nbsp;·&nbsp;
+  <a href="Warbirds_Pilot_Manual_1944.html"><b>🌐 Interactive Manual (HTML)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/boatmpls/Warclock-1944"><b>🗺️ Works with Warclock 1944</b></a>
 </p>
 
-An authentic **1944 WWII USAAF radio & ATC suite** for **Normandy 2.0**, **The Channel**, and **Marianas WWII** — bringing 4-button SCR-522 Crystal-Sync, an ultra-lean 6-slice WWII radial wheel, authentic USAAF phraseology, 2-step/1-step Inbound & Landing with live local pattern traffic, ground-radar Fighter Control (GCI), runway caravan Very pistol flares (including automatic short-final confirming flares and on-demand homing/target flares), menu-free Crew Chief & Wingman orders, vacuum-tube radio audio, and vintage illustrated cockpit kneeboards.
-
-- **All-in-One 1-Click Setup:** Never used DCS-ATC before? Just download the latest ZIP and double-click **`Install.bat`** — it installs everything automatically into its own folder (`%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds`), disables upstream update nags, and creates Desktop shortcuts (**DCS-ATC Warbirds** & **DCS-ATC Warbirds Settings**).
-- **100% Modern-Jet & Separate-Folder Safe:** Activates automatically only on WWII maps or in WWII warbirds, and installs in its own folder without overwriting official *DCS Theatre Control* *(if you keep both installed, only leave one active at a time via Settings → Modules → active)*.
-- **Bulletproof 1944 Settings Window (Zero-Flash):** Cleanly hides modern-jet-only and conflicting options (`UPDATE`, `Frequencies`, `VOICE PER STATION`, `ATIS`, `Random NOTAMs`, `Watch airspace`, `Bullseye`, `Mode 4 Transponder`, and modern modules) and renames `AWACS` → **Fighter Control**.
-- **100% Multiplayer IC-Safe:** Never modifies core DCS World installation files.
-- **Includes the 5-Page 1944 Illustrated Pilot's Handbook:** Open [Warbirds_Pilot_Manual_1944.html](Warbirds_Pilot_Manual_1944.html) in any browser (and click **Print / Save as PDF**).
+<p align="center">
+  <a href="manual-art/manual_flight_sequence.jpg"><img src="manual-art/manual_flight_sequence.jpg" alt="DCS-ATC Warbirds — 1944 USAAF 5-Step Sortie &amp; Very Signal Flares" width="860"></a><br>
+  <sub><i>From 4-button SCR-522 Crystal-Sync and Takeoff Tower, through 250 NM Coastal GCI Fighter Control, to live pattern traffic and short-final green Very signal flares.</i></sub>
+</p>
 
 ---
 
-## Cockpit Kneeboard Preview (`RShift + K`)
+## Visual Tour
 
-| Section 1 — SCR-522 & Wheel | Section 2 — Sequence of Flight | Section 3 — Voice & GCI Brevity |
-| :---: | :---: | :---: |
-| <img src="warbirds-kneeboard/ATC-1-Radio.png" width="240"> | <img src="warbirds-kneeboard/ATC-2-Flight.png" width="240"> | <img src="warbirds-kneeboard/ATC-3-Voice.png" width="240"> |
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <a href="warbirds-kneeboard/ATC-1-Radio.png"><img src="warbirds-kneeboard/ATC-1-Radio.png" alt="Plate 01 — Cockpit Kneeboard: SCR-522 &amp; 6-Slice Wheel" width="290"></a><br>
+      <sub><b>Plate 01 · SCR-522 &amp; 6-Slice Wheel</b> <i>(click for full size)</i></sub>
+    </td>
+    <td width="33%" align="center">
+      <a href="warbirds-kneeboard/ATC-2-Flight.png"><img src="warbirds-kneeboard/ATC-2-Flight.png" alt="Plate 02 — Cockpit Kneeboard: Sequence of Flight" width="290"></a><br>
+      <sub><b>Plate 02 · Sequence of Flight</b> <i>(click for full size)</i></sub>
+    </td>
+    <td width="33%" align="center">
+      <a href="warbirds-kneeboard/ATC-3-Voice.png"><img src="warbirds-kneeboard/ATC-3-Voice.png" alt="Plate 03 — Cockpit Kneeboard: Voice &amp; GCI Brevity" width="290"></a><br>
+      <sub><b>Plate 03 · Voice &amp; GCI Brevity</b> <i>(click for full size)</i></sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="manual-art/manual_radio_pillow.jpg"><img src="manual-art/manual_radio_pillow.jpg" alt="Plate 04 — 4-Button SCR-522 Crystal-Sync &amp; Tube-Radio Audio" width="470"></a><br>
+      <sub><b>Plate 04 · 4-Button SCR-522 Crystal-Sync</b> <i>(1944 Pilot's Handbook)</i></sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="manual-art/manual_crew_chief.jpg"><img src="manual-art/manual_crew_chief.jpg" alt="Plate 05 — Menu-Free Crew Chief &amp; Ramp Operations" width="470"></a><br>
+      <sub><b>Plate 05 · Menu-Free Crew Chief &amp; Ramp Ops</b> <i>(1944 Pilot's Handbook)</i></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Prerequisites
+## Highlights
 
-1. **DCS World** (with Normandy 2.0, The Channel, or Marianas WWII + any WWII warbird)
-2. **DCS-SimpleRadio Standalone (SRS)** — [Download](https://github.com/ciribob/DCS-SimpleRadioStandalone/releases)
+- **1944 SCR-522 Crystal-Sync &amp; Ultra-Lean 6-Slice Radial Wheel:** Automatically reads your warbird's cockpit **A / B / C / D** buttons on spawn with exclusive crystal ownership (no SRS frequency dialing and no Mission Editor spoilers). Uses DCS-ATC's crisp native VR &amp; desktop radial wheel organized into 6 clean WWII slices: **`Tower`**, **`Crew Chief`**, **`Flight / Wingman`**, **`Fighter Control`**, **`Mayday / Emergency`**, and **`General`**.
+- **2-Step or 1-Step Inbound, Live Pattern Traffic &amp; Very Flares:** Call **`Inbound`** further out (&gt; 4 NM) for heading, distance, active runway, pattern hand &amp; altitude (`1,100 ft`), wind in MPH, inHg altimeter, and live pattern traffic within 6 NM — then **`Request Permission to Land`** for clearance + **2 green Very flares** (or skip straight to landing in 1 call). Flying the left-hand break? The runway caravan automatically fires a **confirming green flare pair on short final**!
+- **250 NM Coastal GCI Fighter Control, Ground Recon &amp; Homing Flares:** Automatic ground-radar net on **Channel C** tracking airborne hostiles above ~300 ft AGL (no AWACS or EWR units needed), plus on-demand **Ground Target Reports**, **Target Smoke / Target Flares**, **Arrival Homing Flares**, **Request Vector Home**, and **Clear Comms**.
+- **Shared Combat Channel (Ch C) &amp; Full `Two / Three / Four / Flight` Wingman Sync:** AI wingmen automatically sync to your active **Channel C** or **Channel D** frequency so you hear their real DCS replies (*"Two, roger"*, *"Three, unable"*) without flipping buttons mid-fight.
+- **Synchronous Mayday Auto-Redirect:** Say **"Mayday"** on **any channel (A, B, C, or D)** to instantly lock **Channel B** onto the nearest friendly airfield, pop **3 Red Very flares + Orange Smoke**, and hear heading &amp; distance immediately.
+- **Zero-Flash 1944 Settings, Tube-Radio Audio &amp; Illustrated Kneeboards:** Hides modern-jet-only options (`ATIS`, `Bullseye`, `Mode 4 Transponder`, `UPDATE`, etc.), renames `AWACS` → **Fighter Control**, adds low-CPU single-threaded SCR-522 tube-radio audio, and installs 3 illustrated `RShift + K` cockpit kneeboard cards plus the **[5-Page 1944 Pilot's Handbook (PDF)](Warbirds_Pilot_Manual_1944.pdf)**.
 
-*That's it!* You do **not** need to install stock DCS-ATC beforehand — **`Install.bat`** automatically downloads and configures the verified **`DCS-ATC v0.23.6-alpha`** engine (by **Iceman1991**) into its own folder (`%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds`), sets up your WWII audio, charts, kneeboards, and Desktop shortcuts, and keeps upstream updates disabled so nothing breaks. *(For offline installs, you can also drop a local `DCS-ATC*Setup*.exe` next to `Install.bat`.)*
+> **Looking for modern jet ATC or Iceman1991's official built-in Warbirds mode?** Check out [**DCS Theatre Control**](https://github.com/Iceman1991/DCS-ATC-Release). DCS-ATC Warbirds installs into its own folder (`%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds`), stays 100% inert in modern jet missions, and never modifies core DCS World files.
 
 ---
 
-## One-Click Install / Update / Uninstall
+## Requirements
 
-1. Download the latest **`DCS-ATC-Warbirds-vX.X.X.zip`** from **Releases** and unzip it anywhere.
+- **Windows 10 / 11 (64-bit)**
+- **DCS World** with **Normandy 2.0**, **The Channel**, or **Marianas WWII** + any WWII warbird
+- **DCS-SimpleRadio Standalone (SRS)** — [Download](https://github.com/ciribob/DCS-SimpleRadioStandalone/releases)
+
+*That's it!* You do **not** need to install stock DCS-ATC beforehand — **`Install.bat`** automatically downloads and configures the verified **`DCS-ATC v0.23.6-alpha`** engine (by **Iceman1991**) into its own folder, disables upstream update nags, and creates your Desktop shortcuts. No admin rights required and 100% Multiplayer IC-safe.
+
+---
+
+## Quick Start (One-Click Install)
+
+1. Download the latest **`DCS-ATC-Warbirds-vX.X.X.zip`** from the [Releases](https://github.com/boatmpls/DCS-ATC-Warbirds/releases/latest) page and unzip it anywhere.
 2. Double-click **`Install.bat`** *(or right-click **`Install-WarbirdsMod.ps1`** → **Run with PowerShell**)*.
-   - **First-time users:** Press Enter at the prompt to automatically install the verified `v0.23.6-alpha` engine into `%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds`, then Warbirds configures automatically.
+   - **First-time users:** Press Enter at the prompt to automatically install the verified `v0.23.6-alpha` engine into `%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds` and configure Warbirds. *(For offline installs, place a local `DCS-ATC*Setup*.exe` next to `Install.bat`.)*
    - **Existing Warbirds users:** Updates your installation in place in 3 seconds.
-3. Launch **`DCS-ATC Warbirds`** from your Desktop (or simply start DCS World — it auto-launches!), connect SRS, and climb into your warbird!
+3. Launch **`DCS-ATC Warbirds`** from your Desktop (or simply start DCS World — it auto-launches!), connect **SRS**, and climb into your warbird.
+4. For a complete illustrated walkthrough, open the **[5-Page 1944 Pilot's Handbook (PDF)](Warbirds_Pilot_Manual_1944.pdf)** *(or `Warbirds_Pilot_Manual_1944.html` in any browser)*.
 
 > **To uninstall:** Double-click **`Uninstall.bat`** *(or run `.\Install-WarbirdsMod.ps1 -Uninstall`)*.
-
----
-
-## What It Adds
-
-- **1944 SCR-522 Crystal-Sync (Zero Mission Editor Needed):** Automatically reads your warbird's cockpit **A / B / C / D** buttons on spawn and gives each crystal exclusive ownership (shifting conflicting stock map frequencies automatically) — no SRS frequency dialing and no Mission Editor spoilers.
-- **Ultra-Lean 6-Slice Radial Wheel (Native DCS-ATC Renderer):** Uses stock DCS-ATC's crisp native VR & desktop radial wheel (zero flash, familiar for modern-jet pilots) reorganized into 6 clean WWII slices: all airfield ops live in one smart **`Tower`** slice (auto-filtered by Ground / Airborne phase, including **Clear Comms**), plus **`Crew Chief`**, **`Flight / Wingman`**, **`Fighter Control`** (Check In, Picture, Bandit Dope, **Request Vector Home**, **Ground Target Report**, **Target Smoke / Target Flare / Arrival Flare**, Nearest Field, **Clear Comms**), **`Mayday / Emergency`**, and **`General`** (including a full-map A–Z Arrival Picker and spoken/banner **`Show Radio Crystals`**).
-- **2-Step or 1-Step Inbound & Landing with Live Pattern Traffic & Confirming Flares:**
-  - Call **`Inbound`** further out (> 4 NM) for heading, distance, active runway, pattern hand & altitude (`1,100 ft`), wind in MPH, inHg altimeter, and **live local airfield pattern traffic** within 6 NM (*"Pattern is clear"* or *"Caution, one aircraft in the pattern, 2 miles north of the field"*).
-  - When close/in sight, call **`Request Permission to Land`** for a crisp clearance and **2 green Very flares** — or skip straight to **`Request Permission to Land`** for everything in one shot!
-  - Flying the full **left-hand break**? The runway caravan automatically fires a **confirming pair of green Very flares on short final** (≤ 1.8 NM & ≤ 950 ft AGL) as you roll out onto final!
-- **Authentic 1944 USAAF Comms:** **`Clear of Traffic`** on departure, **`Clear of Runway, Taxi to Parking`** after landing, altimeter in **inHg**, winds & speeds in **MPH**, zero modern ILS/transponder/squawk/radar-vector handoffs, and locked non-overlapping pilot & controller voices.
-- **Synchronous Mayday Auto-Redirect:** Say **"Mayday"** on **any channel (A, B, C, or D)** to instantly lock **Channel B** onto the nearest friendly airfield, pop **3 Red Very flares + Orange Smoke** on the field, and hear heading & distance right away.
-- **250 NM 1944 Coastal GCI Radar Chain, Ground Recon & Homing Flares:** Automatic ground-radar net on **Channel C** tracking airborne hostile aircraft above ~300 ft AGL (no AWACS or EWR units needed), plus on-demand **Ground Target Reports**, **Target Smoke / Target Flares**, **Arrival Homing Flares** (anytime, even when not inbound), **Request Vector Home** (navigation to your Arrival airfield), and **Clear Comms / Radio Silence**.
-- **Shared 1944 Combat Channel (Ch C) & Full `Two / Three / Four / Flight` Wingman Sync:** Your AI wingmen automatically follow your radio onto **Channel C** (or **Channel D**) so you hear their real DCS responses (*"Two, roger"*, *"Three, unable"*) without flipping buttons mid-fight.
-- **1944 SCR-522 Tube-Radio Audio:** Carbon-mic bandpass, gentle tube warmth, and carrier flutter (strictly single-threaded at `BelowNormal` priority so audio never spikes CPU).
-- **3 Illustrated 1944 Kneeboard Cards:** Automatically synced to your DCS kneeboard while removing jumbled/modern stock `ATC-*` pages.
 
 ---
 
@@ -72,51 +95,61 @@ Forgot what's on each channel mid-flight? Key SRS PTT and say **"Check crystals"
 
 | Cockpit Button | What It Talks To | How It Works |
 | :--- | :--- | :--- |
-| **Channel A** | **Takeoff / Home Tower** | **Automatic** on spawn. Dedicated strictly to Takeoff Tower & departure calls. |
+| **Channel A** | **Takeoff / Home Tower** | **Automatic** on spawn. Dedicated strictly to Takeoff Tower &amp; departure calls. |
 | **Channel B** | **Arrival / Landing Tower** | **Say:** *"Channel B Azeville"* *(Wheel: `General → Set Arrival (Ch B)` for all map airfields)*. **Auto-locks to nearest friendly field on Mayday!** |
-| **Channel C** | **Fighter Control (GCI) + Wingmen** | **Automatic** 250 NM ground radar (airborne hostiles, flares & Vector Home). AI wingmen auto-sync here so you hear real DCS replies to *"Two / Three / Four / Flight"* calls! |
+| **Channel C** | **Fighter Control (GCI) + Wingmen** | **Automatic** 250 NM ground radar (airborne hostiles, flares &amp; Vector Home). AI wingmen auto-sync here so you hear real DCS replies to *"Two / Three / Four / Flight"* calls! |
 | **Channel D** | **Dedicated Flight / Wingmen** | Quiet flight channel for *"Two / Three / Four / Flight"* orders (wingmen auto-sync here too) — zero Tower or GCI interruption. |
 
 ---
 
-## Your First Flight — Voice-First (Alternates & Wheel Path Below)
+<details>
+<summary><b>✈ Your First Flight — Voice &amp; Radial Wheel Walkthrough (Click to expand)</b></summary>
 
-1. **Ramp & Takeoff (Channel A):**
+1. **Ramp &amp; Takeoff (Channel A):**
    - **Say:** *"Channel B Azeville"* → *"Cardonville Tower, [Callsign], request startup"* → *"Request taxi"* → *"Ready for takeoff."* *(Watch for 2 green Very flares!)*
    - `Wheel:` `General → Set Arrival (Ch B)` | `Tower → Request Engine Start / Request Taxi / Ready for Takeoff`
-2. **Climb-Out & Departure (Channel A):**
+2. **Climb-Out &amp; Departure (Channel A):**
    - **Say:** *"Tower, [Callsign], clear of traffic."* *(Alternates: "clear of the field", "airborne", "leaving frequency", "leaving the zone", "runway clear")* → Tower signs you off to Fighter Control on **Channel C** and wishes you a safe flight.
    - `Wheel:` `Tower → Clear of Traffic`
-3. **Combat, Fighter Control & Ground Recon (Channel C / D):**
+3. **Combat, Fighter Control &amp; Ground Recon (Channel C / D):**
    - **Say (Ch C):** *"Fighter Control, [Callsign], checking in"* *(turns on automatic threat warnings!)*, *"Request picture"*, *"Bogey dope"*, *"Ground target report"*, *"Request target smoke / flare"*, *"Request vector home"*, *"Request arrival flare"*, *"Clear comms / Resume comms."*
    - **Say (Ch C or D):** *"Two, cover me"*, *"Three, engage bandits"*, *"Four, attack ground"*, *"Flight, rejoin / finger four / return to base"* *(AI wingmen auto-sync to your active Ch C/D so you hear their real DCS replies!)*.
    - `Wheel:` `Fighter Control → Check In / Picture / Bandit Dope / Vector Home / Ground Target Report / Target Smoke & Flares / Arrival Flare / Clear Comms` | `Flight / Wingman`
-4. **Inbound Check-In & Landing Clearance (Channel B):**
-   - **Step A — Further Out (> 4 NM):** Press **Channel B** and **Say:** *"Azeville Tower, [Callsign], inbound."* *(Alternates: "returning to base", "coming home")* → Tower gives heading, distance, active runway, pattern altitude (`1,100 ft`), wind in MPH, inHg altimeter, and **live local pattern traffic** — *"Call for landing when in sight."* *(If already inside 4 NM, Tower clears you straight to land + 2 green flares!)*
+4. **Inbound Check-In &amp; Landing Clearance (Channel B):**
+   - **Step A — Further Out (&gt; 4 NM):** Press **Channel B** and **Say:** *"Azeville Tower, [Callsign], inbound."* *(Alternates: "returning to base", "coming home")* → Tower gives heading, distance, active runway, pattern altitude (`1,100 ft`), wind in MPH, inHg altimeter, and **live local pattern traffic** — *"Call for landing when in sight."* *(If already inside 4 NM, Tower clears you straight to land + 2 green flares!)*
    - **Step B — In Sight / Final:** **Say:** *"Azeville Tower, [Callsign], request permission to land."* *(Alternates: "request landing", "request to land", "field in sight", "runway in sight", "coming in for final/landing", "straight in")* → Crisp clearance + **2 green Very flares** immediately, PLUS an **automatic confirming green flare pair on short final** if you fly the left-hand break! *(Skip Step A anytime for a full 1-call clearance.)*
    - `Wheel:` `Tower → Inbound` | `Tower → Request Permission to Land`
-5. **Rollout & Parking (Channel B):**
+5. **Rollout &amp; Parking (Channel B):**
    - Touch down, exit the active runway, and **Say:** *"Tower, [Callsign], clear of the runway."* *(Alternates: "clear of the active", "off the runway", "runway clear")*
    - `Wheel:` `Tower → Clear of Runway, Taxi to Parking`
 6. **Emergency Mayday (ANY Channel A, B, C, or D):**
-   - **Say:** *"Mayday, Mayday, Mayday, engine failure!"* → Instantly locks **Channel B** to the nearest friendly airfield, fires **3 Red Very flares + Orange Smoke**, and reads heading & distance in your headset!
+   - **Say:** *"Mayday, Mayday, Mayday, engine failure!"* → Instantly locks **Channel B** to the nearest friendly airfield, fires **3 Red Very flares + Orange Smoke**, and reads heading &amp; distance in your headset!
    - `Wheel:` `Mayday / Emergency → MAYDAY`
 
----
+</details>
 
-## Quick Troubleshooting
+<details>
+<summary><b>🔧 Quick Troubleshooting &amp; HOTAS Wheel Binding (Click to expand)</b></summary>
 
 - **SRS stuck on `INTERCOM` (`*`) after cold start or `RAlt+J`?** In **SRS → Controls**, bind your PTT button to **Select Radio 1** with *"Radio Switch works as PTT"* enabled so every press snaps straight to Radio 1.
 - **Voice not going through?** Open **SRS Client → Audio**, select your microphone explicitly (instead of Windows Default), and test with **Preview Audio** to confirm green mic bars. *(Keep `DebugLog: true` enabled in DCS-ATC Warbirds Settings → Advanced — hands-free Warbirds voice commands read it.)*
 - **Flying huge furballs in VR?** The mod automatically runs DCS-ATC, Piper TTS, and FFmpeg at `BelowNormal` CPU priority; if you want even less background radio chatter in dense AI battles, toggle **Hear AI traffic** or **F10 Drawings** in **DCS-ATC Warbirds Settings**.
-- **Bind a HOTAS / button-box button to open the Radial Wheel:** Open **DCS-ATC Warbirds Settings** from your Desktop → **Keys & radio wheel → Set keys…** *(or edit `WheelJoystick` / `WheelButton` directly in `%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds\config.jsonc`)*.
+- **Bind a HOTAS / button-box button to open the Radial Wheel:** Open **DCS-ATC Warbirds Settings** from your Desktop → **Keys &amp; radio wheel → Set keys…** *(or edit `WheelJoystick` / `WheelButton` directly in `%LOCALAPPDATA%\Programs\DCS-ATC-Warbirds\config.jsonc`)*.
 - **Also have official *DCS Theatre Control* installed?** Both live safely in separate folders, but only run **one active at a time** — untick **`DCS-ATC active`** (under **Settings → Modules**) in whichever one you aren't flying so both don't launch together in DCS.
+
+</details>
 
 ---
 
-## Building From Source
+## Warclock 1944 Integration
 
-Requires the **.NET 8 SDK** on Windows:
+Flying the **[Warclock 1944](https://github.com/boatmpls/Warclock-1944)** WWII dynamic campaign engine? **DCS-ATC Warbirds** automatically detects Warclock missions with zero configuration — syncing mission SCR-522 crystals, live coastal radar chain health, alternate/carrier diversion airfields, and logging Mayday events straight back into your campaign debrief. Standalone DCS missions continue to work identically with zero dependencies.
+
+---
+
+## Building from Source
+
+Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) on Windows:
 
 ```powershell
 # Run privacy scan, compile DcsAtcWarbirds.dll (Release), and package release/DCS-ATC-Warbirds-v1.1.0.zip
@@ -125,7 +158,9 @@ Requires the **.NET 8 SDK** on Windows:
 
 ---
 
-## Credits & License
+## Credits &amp; License
 
-Standalone WWII edition powered by [**DCS-ATC**](https://github.com/Iceman1991/DCS-ATC-Release) (now **DCS Theatre Control**) by **Iceman1991**.  
-See [CREDITS.md](CREDITS.md) for full acknowledgments and [LICENSE](LICENSE) (GNU GPL v3.0).
+- **License:** **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md).
+- **Upstream Engine:** Powered by **[DCS-ATC / DCS Theatre Control](https://github.com/Iceman1991/DCS-ATC-Release)** by **Iceman1991** (GPL-3.0). Huge credit and thanks to Iceman1991! *DCS-ATC Warbirds is an independent third-party WWII edition — please do not report Warbirds issues to Iceman1991's DCS Theatre Control repository.*
+- **Ecosystem:** [DCS-SimpleRadio Standalone (SRS)](https://github.com/ciribob/DCS-SimpleRadioStandalone) by Ciribob, [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [Piper TTS](https://github.com/rhasspy/piper), and [FFmpeg](https://ffmpeg.org).
+- **Disclaimer:** DCS-ATC Warbirds is an unofficial fan project and is not affiliated with or endorsed by Eagle Dynamics. DCS World is a trademark of Eagle Dynamics SA.

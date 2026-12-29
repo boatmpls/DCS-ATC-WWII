@@ -26,7 +26,7 @@ $Patterns = @(
 
 foreach ($term in $ExtraTerms) {
     if (-not [string]::IsNullOrWhiteSpace($term)) {
-        $Patterns += @{ Name = "Custom term '$term'"; Regex = [regex]::Escape($term) }
+        $Patterns += @{ Name = "Custom term '$term'"; Regex = [regex]::Escape($term); IsCustom = $true }
     }
 }
 
@@ -44,8 +44,10 @@ foreach ($f in $files) {
     $lines = [IO.File]::ReadAllLines($f.FullName)
     for ($i = 0; $i -lt $lines.Length; $i++) {
         $line = $lines[$i]
+        $lineNoPublicRepoUrl = $line -replace 'https://github\.com/boatmpls/(DCS-ATC-Warbirds|Warclock-1944)[^\s\)"''<>]*', ''
         foreach ($p in $Patterns) {
-            if ($line -match $p.Regex) {
+            $targetLine = if ($p.IsCustom) { $lineNoPublicRepoUrl } else { $line }
+            if ($targetLine -match $p.Regex) {
                 Write-Host "[PRIVACY HIT] $($p.Name) in ${rel}:$($i + 1)" -ForegroundColor Red
                 Write-Host "    $($line.Trim())" -ForegroundColor DarkYellow
                 $hits++

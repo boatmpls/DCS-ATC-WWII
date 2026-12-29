@@ -339,18 +339,38 @@
     color: var(--ink-soft);
   }
 
+  @page {
+    size: 8.5in 11in;
+    margin: 0;
+  }
+
   @media print {
-    body { background: none; padding: 0; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--paper);
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     .toolbar { display: none; }
     .page {
       margin: 0;
       box-shadow: none;
       border: none;
-      width: 100%;
-      min-height: 100vh;
+      width: 10.897in;
+      height: 14.102in;
+      min-height: 0;
+      max-height: 14.102in;
+      zoom: 0.78;
+      padding: 36px 52px 48px 84px;
+      overflow: hidden;
+      break-after: page;
       page-break-after: always;
     }
-    .page:last-child { page-break-after: auto; }
+    .page:last-child {
+      break-after: auto;
+      page-break-after: auto;
+    }
     .punch { background: #ffffff; box-shadow: inset 0 0 0 1px #aaa; }
   }
 </style>
